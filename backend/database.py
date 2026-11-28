@@ -22,6 +22,30 @@ DATA_DIR.mkdir(parents=True, exist_ok=True)
 OFFLINE_DIR.mkdir(parents=True, exist_ok=True)
 EXPORTS_DIR.mkdir(parents=True, exist_ok=True)
 
+
+def _load_dotenv_file():
+    """Load .env or .env.local from project root without overriding existing process env vars."""
+    project_root = BASE_DIR.parent
+    for fname in (".env", ".env.local"):
+        fpath = project_root / fname
+        if not fpath.exists():
+            continue
+        try:
+            for line in fpath.read_text(encoding="utf-8").splitlines():
+                line = line.strip()
+                if not line or line.startswith("#") or "=" not in line:
+                    continue
+                k, v = line.split("=", 1)
+                k = k.strip()
+                v = v.strip().strip('"').strip("'")
+                if k and k not in os.environ:
+                    os.environ[k] = v
+        except Exception:
+            pass
+
+
+_load_dotenv_file()
+
 DATABASE_URL = os.environ.get("DATABASE_URL", "").strip()
 USE_POSTGRES = DATABASE_URL.startswith(("postgres://", "postgresql://"))
 AUTH_SECRET = os.environ.get("HEXOGRAM_SECRET", "hexogram-local-star-secret-change-in-prod")

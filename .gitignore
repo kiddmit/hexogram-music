@@ -3,5 +3,12 @@ backend/data/
 backend/__pycache__/
 frontend/node_modules/
 frontend/dist/
+node_modules/
+.env
+.env.local
+.neon
 *.pyc
 .DS_Store
+.neon
+node_modules/
+.env.local
