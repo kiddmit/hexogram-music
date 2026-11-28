@@ -70,6 +70,71 @@ class DownloadRequestModel(BaseModel):
     mode: str = "offline"  # 'offline' or 'export'
 
 
+class RegisterModel(BaseModel):
+    username: str
+    password: str
+    display_name: str = ""
+    migrate_guest: bool = True
+
+
+class LoginModel(BaseModel):
+    username: str
+    password: str
+
+
+class PlayLogModel(BaseModel):
+    track: TrackModel
+    seconds_listened: int = 30
+    fx_preset: str = "flat"
+    viz_mode: str = "aurora"
+
+
+def _get_user_id(request: Request) -> str:
+    auth = request.headers.get("authorization") or ""
+    if auth.lower().startswith("bearer "):
+        token = auth[7:].strip()
+        user = db.verify_token(token)
+        if user:
+            return user["id"]
+    return "guest"
+
+
+# ---------- Auth / Accounts ----------
+
+@app.post("/api/auth/register")
+def auth_register(body: RegisterModel):
+    try:
+        user = db.register_user(body.username, body.password, body.display_name)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    if body.migrate_guest:
+        try:
+            db.migrate_guest_data_to_user(user["id"])
+        except Exception:
+            pass
+    token = db.create_token(user)
+    return {"user": user, "token": token}
+
+
+@app.post("/api/auth/login")
+def auth_login(body: LoginModel):
+    user = db.authenticate_user(body.username, body.password)
+    if not user:
+        raise HTTPException(status_code=401, detail="Invalid username or password")
+    token = db.create_token(user)
+    return {"user": user, "token": token}
+
+
+@app.get("/api/auth/me")
+def auth_me(request: Request):
+    auth = request.headers.get("authorization") or ""
+    if auth.lower().startswith("bearer "):
+        user = db.verify_token(auth[7:].strip())
+        if user:
+            return {"user": user, "db_mode": "postgres" if db.USE_POSTGRES else "sqlite"}
+    return {"user": None, "db_mode": "postgres" if db.USE_POSTGRES else "sqlite"}
+
+
 # ---------- Health ----------
 
 @app.get("/api/health")
@@ -339,49 +404,51 @@ def remove_offline_track(video_id: str):
 # ---------- Playlists ----------
 
 @app.get("/api/playlists")
-def get_playlists():
-    return {"playlists": db.list_playlists()}
+def get_playlists(request: Request):
+    return {"playlists": db.list_playlists(user_id=_get_user_id(request))}
 
 
 @app.post("/api/playlists")
-def create_playlist(body: CreatePlaylistModel):
+def create_playlist(body: CreatePlaylistModel, request: Request):
     tracks = [t.model_dump() for t in body.tracks] if body.tracks else None
-    return db.create_playlist(body.name, body.description, body.cover_url, tracks)
+    return db.create_playlist(
+        body.name, body.description, body.cover_url, tracks, user_id=_get_user_id(request)
+    )
 
 
 @app.patch("/api/playlists/{playlist_id}")
-def update_playlist(playlist_id: str, body: UpdatePlaylistModel):
-    pl = db.update_playlist(playlist_id, body.name, body.description)
+def update_playlist(playlist_id: str, body: UpdatePlaylistModel, request: Request):
+    pl = db.update_playlist(playlist_id, body.name, body.description, user_id=_get_user_id(request))
     if not pl:
         raise HTTPException(status_code=404, detail="Playlist not found")
     return pl
 
 
 @app.delete("/api/playlists/{playlist_id}")
-def delete_playlist(playlist_id: str):
-    ok = db.delete_playlist(playlist_id)
+def delete_playlist(playlist_id: str, request: Request):
+    ok = db.delete_playlist(playlist_id, user_id=_get_user_id(request))
     return {"deleted": ok}
 
 
 @app.post("/api/playlists/{playlist_id}/tracks")
-def add_playlist_track(playlist_id: str, track: TrackModel):
-    pl = db.add_track_to_playlist(playlist_id, track.model_dump())
+def add_playlist_track(playlist_id: str, track: TrackModel, request: Request):
+    pl = db.add_track_to_playlist(playlist_id, track.model_dump(), user_id=_get_user_id(request))
     if not pl:
         raise HTTPException(status_code=404, detail="Playlist not found")
     return pl
 
 
 @app.delete("/api/playlists/{playlist_id}/tracks/{track_id}")
-def remove_playlist_track(playlist_id: str, track_id: str):
-    pl = db.remove_track_from_playlist(playlist_id, track_id)
+def remove_playlist_track(playlist_id: str, track_id: str, request: Request):
+    pl = db.remove_track_from_playlist(playlist_id, track_id, user_id=_get_user_id(request))
     if not pl:
         raise HTTPException(status_code=404, detail="Playlist not found")
     return pl
 
 
 @app.put("/api/playlists/{playlist_id}/reorder")
-def reorder_playlist(playlist_id: str, body: ReorderModel):
-    pl = db.reorder_playlist_tracks(playlist_id, body.ordered_ids)
+def reorder_playlist(playlist_id: str, body: ReorderModel, request: Request):
+    pl = db.reorder_playlist_tracks(playlist_id, body.ordered_ids, user_id=_get_user_id(request))
     if not pl:
         raise HTTPException(status_code=404, detail="Playlist not found")
     return pl
@@ -390,54 +457,76 @@ def reorder_playlist(playlist_id: str, body: ReorderModel):
 # ---------- Favorites ----------
 
 @app.get("/api/favorites")
-def get_favorites():
-    return {"tracks": db.list_favorites()}
+def get_favorites(request: Request):
+    return {"tracks": db.list_favorites(user_id=_get_user_id(request))}
 
 
 @app.post("/api/favorites")
-def add_favorite(track: TrackModel):
-    return db.add_favorite(track.model_dump())
+def add_favorite(track: TrackModel, request: Request):
+    return db.add_favorite(track.model_dump(), user_id=_get_user_id(request))
 
 
 @app.delete("/api/favorites/{video_id}")
-def remove_favorite(video_id: str):
-    return {"deleted": db.remove_favorite(video_id)}
+def remove_favorite(video_id: str, request: Request):
+    return {"deleted": db.remove_favorite(video_id, user_id=_get_user_id(request))}
 
 
 # ---------- History ----------
 
 @app.get("/api/history")
-def get_history():
-    return {"tracks": db.list_history()}
+def get_history(request: Request):
+    return {"tracks": db.list_history(user_id=_get_user_id(request))}
 
 
 @app.post("/api/history")
-def add_history(track: TrackModel):
-    db.add_history(track.model_dump())
+def add_history(track: TrackModel, request: Request):
+    db.add_history(track.model_dump(), user_id=_get_user_id(request))
     return {"ok": True}
 
 
 @app.delete("/api/history")
-def clear_history():
-    db.clear_history()
+def clear_history(request: Request):
+    db.clear_history(user_id=_get_user_id(request))
     return {"ok": True}
+
+
+# ---------- Recaps & Listening Log ----------
+
+@app.post("/api/recap/log")
+def log_play(body: PlayLogModel, request: Request):
+    return db.log_play_event(
+        body.track.model_dump(),
+        seconds_listened=body.seconds_listened,
+        fx_preset=body.fx_preset,
+        viz_mode=body.viz_mode,
+        user_id=_get_user_id(request),
+    )
+
+
+@app.get("/api/recap")
+def get_recap(
+    request: Request,
+    start_ts: Optional[float] = Query(default=None),
+    end_ts: Optional[float] = Query(default=None),
+):
+    return db.build_recap(user_id=_get_user_id(request), start_ts=start_ts, end_ts=end_ts)
 
 
 # ---------- Saved Search Filters ----------
 
 @app.get("/api/saved-filters")
-def get_saved_filters():
-    return {"filters": db.list_saved_filters()}
+def get_saved_filters(request: Request):
+    return {"filters": db.list_saved_filters(user_id=_get_user_id(request))}
 
 
 @app.post("/api/saved-filters")
-def add_saved_filter(body: SavedFilterModel):
-    return db.create_saved_filter(body.model_dump())
+def add_saved_filter(body: SavedFilterModel, request: Request):
+    return db.create_saved_filter(body.model_dump(), user_id=_get_user_id(request))
 
 
 @app.delete("/api/saved-filters/{filter_id}")
-def delete_saved_filter(filter_id: str):
-    return {"deleted": db.delete_saved_filter(filter_id)}
+def delete_saved_filter(filter_id: str, request: Request):
+    return {"deleted": db.delete_saved_filter(filter_id, user_id=_get_user_id(request))}
 
 
 # ---------- Serve Built Frontend (Production / Single-Port Mode) ----------

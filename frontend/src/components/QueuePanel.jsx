@@ -25,6 +25,7 @@ export function QueuePanel({
   onClearQueue,
   onSaveQueueAsPlaylist,
   downloadJobs,
+  isMobileUI = false,
 }) {
   const [tab, setTab] = useState('queue'); // 'queue' | 'downloads'
   const [dragIdx, setDragIdx] = useState(null);
@@ -36,7 +37,13 @@ export function QueuePanel({
   ).length;
 
   return (
-    <aside className="fixed top-4 right-4 bottom-28 w-[340px] max-w-[calc(100vw-2rem)] z-30 liquid-glass-strong rounded-3xl flex flex-col overflow-hidden">
+    <aside
+      className={
+        isMobileUI
+          ? 'fixed top-16 inset-x-3 bottom-36 z-30 liquid-glass-strong rounded-3xl flex flex-col overflow-hidden'
+          : 'fixed top-4 right-4 bottom-28 w-[340px] max-w-[calc(100vw-2rem)] z-30 liquid-glass-strong rounded-3xl flex flex-col overflow-hidden'
+      }
+    >
       {/* Header */}
       <div className="p-4 border-b border-white/12 flex items-center justify-between gap-2">
         <div className="flex items-center gap-1.5 bg-white/8 p-1 rounded-full border border-white/12">

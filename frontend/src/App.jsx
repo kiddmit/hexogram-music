@@ -13,6 +13,9 @@ import {
   Loader2,
   Sparkles,
   CheckCircle2,
+  Smartphone,
+  Monitor,
+  User,
 } from 'lucide-react';
 import { api } from './api';
 import { HexogramLogo } from './components/HexogramLogo';
@@ -22,6 +25,9 @@ import { TrackRow } from './components/TrackRow';
 import { QueuePanel } from './components/QueuePanel';
 import { LyricsOverlay } from './components/LyricsOverlay';
 import { PlayerDock } from './components/PlayerDock';
+import { MobilePlayer } from './components/MobilePlayer';
+import { RecapView } from './components/RecapView';
+import { AccountModal } from './components/AccountModal';
 import {
   DEFAULT_PALETTE,
   applyPaletteToCSS,
@@ -40,9 +46,40 @@ function formatBytes(bytes) {
 }
 
 export default function App() {
-  // Navigation
-  const [view, setView] = useState('search'); // 'search' | 'playlists' | 'offline' | 'favorites' | 'history'
+  // Navigation & UI Mode (Desktop / Mobile switcher)
+  const [view, setView] = useState('search'); // 'search' | 'playlists' | 'recap' | 'offline' | 'favorites' | 'history'
   const [selectedPlaylistId, setSelectedPlaylistId] = useState(null);
+  const [uiMode, setUiMode] = useState(() => {
+    try {
+      return localStorage.getItem('hexogram_ui_mode') || 'auto';
+    } catch {
+      return 'auto';
+    }
+  });
+  const [windowWidth, setWindowWidth] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth : 1200
+  );
+
+  // Account State
+  const [user, setUser] = useState(null);
+  const [dbMode, setDbMode] = useState('sqlite');
+  const [showAccountModal, setShowAccountModal] = useState(false);
+
+  const isMobileUI = uiMode === 'mobile' || (uiMode === 'auto' && windowWidth < 768);
+
+  const toggleUiMode = () => {
+    const next = isMobileUI ? 'desktop' : 'mobile';
+    setUiMode(next);
+    try {
+      localStorage.setItem('hexogram_ui_mode', next);
+    } catch {}
+  };
+
+  useEffect(() => {
+    const onResize = () => setWindowWidth(window.innerWidth);
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
 
   // Library Data (Stored Locally in SQLite)
   const [playlists, setPlaylists] = useState([]);
@@ -106,6 +143,7 @@ export default function App() {
   const searchInputRef = useRef(null);
   const exportedJobsRef = useRef(new Set());
   const loadTimerRef = useRef(null);
+  const playSessionRef = useRef({ videoId: null, seconds: 0, logged: false, track: null });
 
   const currentTrack = queueIndex >= 0 && queueIndex < queue.length ? queue[queueIndex] : null;
 
@@ -199,10 +237,50 @@ export default function App() {
     } catch {}
   }, [playlists, favorites, savedFilters]);
 
+  // Load account + library on mount
   useEffect(() => {
-    refreshLibrary();
+    api
+      .authMe()
+      .then((res) => {
+        setUser(res.user || null);
+        if (res.db_mode) setDbMode(res.db_mode);
+      })
+      .catch(() => {})
+      .finally(() => {
+        refreshLibrary();
+      });
     applyPaletteToCSS(DEFAULT_PALETTE);
   }, [refreshLibrary]);
+
+  // Listening session tracker for Recaps (logs plays once listened >= 10s)
+  useEffect(() => {
+    if (!currentTrack || !isPlaying) return;
+    if (playSessionRef.current.videoId !== currentTrack.video_id) {
+      playSessionRef.current = {
+        videoId: currentTrack.video_id,
+        seconds: 0,
+        logged: false,
+        track: currentTrack,
+      };
+    }
+    const id = setInterval(() => {
+      const sess = playSessionRef.current;
+      if (sess.videoId !== currentTrack.video_id) return;
+      sess.seconds += 1;
+      if (!sess.logged && sess.seconds >= 10) {
+        sess.logged = true;
+        api
+          .logPlay({
+            track: currentTrack,
+            seconds_listened: Math.max(30, Math.round(duration || currentTrack.duration_seconds || 180)),
+            fx_preset: fx.preset || 'flat',
+            viz_mode: vizMode,
+          })
+          .catch(() => {});
+      }
+    }, 1000);
+    return () => clearInterval(id);
+  }, [currentTrack?.video_id, isPlaying, duration, fx.preset, vizMode]);
 
   // Poll active downloads for real-time % progress
   useEffect(() => {
@@ -961,161 +1039,218 @@ export default function App() {
 
       {/* Main Workspace (Hidden in Zen Mode) */}
       {!zenMode && (
-        <div className="relative z-10 h-full flex gap-4 p-3 sm:p-4 pb-28 max-w-[1600px] mx-auto">
-          {/* Left Floating Liquid Glass Sidebar */}
-          <aside className="hidden md:flex flex-col w-64 shrink-0 liquid-glass rounded-3xl p-4 overflow-hidden">
-            {/* Brand Header */}
-            <div className="flex items-center gap-3 px-1 pb-4 border-b border-white/12">
-              <HexogramLogo size={42} isPlaying={isPlaying} />
-              <div>
-                <h1 className="text-base font-bold tracking-tight font-display text-white leading-tight">
-                  Hexogram
-                </h1>
-                <p className="text-[11px] text-white/50 tracking-wider uppercase">Music</p>
-              </div>
-            </div>
-
-            {/* Primary Navigation */}
-            <nav className="mt-4 space-y-1">
-              {[
-                { id: 'search', label: 'Search & Discover', icon: Search },
-                { id: 'playlists', label: 'Playlists', icon: ListMusic, count: playlists.length },
-                {
-                  id: 'offline',
-                  label: 'Offline Library',
-                  icon: HardDriveDownload,
-                  count: offlineTracks.length,
-                },
-                { id: 'favorites', label: 'Favorites', icon: Heart, count: favorites.length },
-                { id: 'history', label: 'Recently Played', icon: Clock, count: history.length },
-              ].map((item) => {
-                const Icon = item.icon;
-                const active = view === item.id;
-                return (
-                  <button
-                    key={item.id}
-                    onClick={() => setView(item.id)}
-                    className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-2xl text-xs font-medium transition cursor-pointer ${
-                      active
-                        ? 'liquid-pill-active text-white'
-                        : 'text-white/70 hover:text-white hover:bg-white/10'
-                    }`}
-                  >
-                    <span className="flex items-center gap-2.5">
-                      <Icon className="w-4 h-4" />
-                      {item.label}
-                    </span>
-                    {typeof item.count === 'number' && item.count > 0 && (
-                      <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-white/12 text-white/80">
-                        {item.count}
-                      </span>
-                    )}
-                  </button>
-                );
-              })}
-            </nav>
-
-            {/* Quick Playlists List */}
-            <div className="mt-5 pt-4 border-t border-white/12 flex-1 flex flex-col min-h-0">
-              <div className="flex items-center justify-between px-1 mb-2">
-                <span className="text-[11px] font-semibold uppercase tracking-wider text-white/45">
-                  Your Playlists
-                </span>
-                <div className="flex items-center gap-1">
-                  <button
-                    onClick={() => setShowImportModal(true)}
-                    className="p-1 rounded-full text-white/55 hover:text-white hover:bg-white/12 transition"
-                    title="Import YouTube Playlist URL"
-                  >
-                    <Link2 className="w-3.5 h-3.5" />
-                  </button>
-                  <button
-                    onClick={() => setShowCreatePlaylist(true)}
-                    className="p-1 rounded-full text-white/55 hover:text-white hover:bg-white/12 transition"
-                    title="Create New Playlist"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                  </button>
+        <div
+          className={`relative z-10 h-full flex gap-4 p-3 sm:p-4 max-w-[1600px] mx-auto ${
+            isMobileUI ? 'pb-40 flex-col' : 'pb-28'
+          }`}
+        >
+          {/* Left Floating Liquid Glass Sidebar (Desktop UI Mode) */}
+          {!isMobileUI && (
+            <aside className="flex flex-col w-64 shrink-0 liquid-glass rounded-3xl p-4 overflow-hidden">
+              {/* Brand Header */}
+              <div className="flex items-center justify-between gap-2 px-1 pb-4 border-b border-white/12">
+                <div className="flex items-center gap-3">
+                  <HexogramLogo size={42} isPlaying={isPlaying} />
+                  <div>
+                    <h1 className="text-base font-bold tracking-tight font-display text-white leading-tight">
+                      Hexogram
+                    </h1>
+                    <p className="text-[11px] text-white/50 tracking-wider uppercase">Music</p>
+                  </div>
                 </div>
-              </div>
-
-              <div className="flex-1 overflow-y-auto space-y-1 pr-1">
-                {playlists.length === 0 ? (
-                  <p className="text-[11px] text-white/40 px-2 py-2">
-                    No playlists yet. Click + to create one or import from YT Music.
-                  </p>
-                ) : (
-                  playlists.map((pl) => (
-                    <button
-                      key={pl.id}
-                      onClick={() => {
-                        setSelectedPlaylistId(pl.id);
-                        setView('playlists');
-                      }}
-                      className={`w-full text-left px-3 py-2 rounded-xl text-xs truncate transition cursor-pointer ${
-                        view === 'playlists' && activePlaylist?.id === pl.id
-                          ? 'bg-white/16 text-white font-medium'
-                          : 'text-white/65 hover:text-white hover:bg-white/8'
-                      }`}
-                    >
-                      {pl.name}
-                    </button>
-                  ))
-                )}
-              </div>
-            </div>
-
-            {/* Local Storage & Mobile Access Footer */}
-            <div className="mt-3 pt-3 border-t border-white/10 text-[10px] text-white/45 space-y-1.5 px-1">
-              <div className="flex items-center justify-between">
-                <span>Local Storage Only</span>
-                <span>{formatBytes(totalOfflineBytes)} offline</span>
-              </div>
-              {mobileUrl && !mobileUrl.includes('127.0.0.1') && (
                 <button
-                  onClick={() => {
-                    navigator.clipboard?.writeText(mobileUrl).catch(() => {});
-                    notify(`Copied mobile URL: ${mobileUrl}`);
-                  }}
-                  className="w-full text-left px-2 py-1 rounded-lg bg-white/6 hover:bg-white/12 text-white/65 hover:text-white transition truncate"
-                  title="Open this URL on your phone (same Wi-Fi)"
+                  onClick={toggleUiMode}
+                  className="p-2 rounded-xl bg-white/8 hover:bg-white/16 text-white/70 hover:text-white transition"
+                  title="Switch to Mobile UI"
                 >
-                  📱 Phone: {mobileUrl}
+                  <Smartphone className="w-4 h-4" />
                 </button>
-              )}
-            </div>
-          </aside>
-
-          {/* Main Content Area */}
-          <main className="flex-1 min-w-0 overflow-y-auto pr-1 space-y-4">
-            {/* Mobile Top Nav Pill */}
-            <div className="flex md:hidden items-center justify-between liquid-glass rounded-2xl px-3 py-2">
-              <div className="flex items-center gap-2">
-                <HexogramLogo size={28} isPlaying={isPlaying} />
-                <span className="text-sm font-bold font-display">Hexogram</span>
               </div>
-              <div className="flex items-center gap-1">
+
+              {/* Account Pill */}
+              <button
+                onClick={() => setShowAccountModal(true)}
+                className="mt-3 w-full flex items-center gap-2.5 px-3 py-2 rounded-2xl bg-white/8 hover:bg-white/15 border border-white/12 transition text-left cursor-pointer"
+              >
+                <div
+                  className="w-7 h-7 rounded-xl flex items-center justify-center text-xs font-bold text-white shrink-0"
+                  style={{ background: user?.avatar_color || 'rgba(255,255,255,0.16)' }}
+                >
+                  {user ? (user.display_name || user.username)[0].toUpperCase() : <User className="w-3.5 h-3.5" />}
+                </div>
+                <div className="min-w-0 flex-1">
+                  <p className="text-xs font-semibold text-white truncate">
+                    {user ? user.display_name : 'Guest Mode'}
+                  </p>
+                  <p className="text-[10px] text-white/50 truncate">
+                    {user ? `@${user.username}` : 'Sign in to sync'}
+                  </p>
+                </div>
+              </button>
+
+              {/* Primary Navigation */}
+              <nav className="mt-3 space-y-1">
                 {[
-                  { id: 'search', icon: Search },
-                  { id: 'playlists', icon: ListMusic },
-                  { id: 'offline', icon: HardDriveDownload },
-                  { id: 'favorites', icon: Heart },
-                ].map((m) => {
-                  const Icon = m.icon;
+                  { id: 'search', label: 'Search & Discover', icon: Search },
+                  { id: 'playlists', label: 'Playlists', icon: ListMusic, count: playlists.length },
+                  { id: 'recap', label: 'Recap', icon: Sparkles },
+                  {
+                    id: 'offline',
+                    label: 'Offline Library',
+                    icon: HardDriveDownload,
+                    count: offlineTracks.length,
+                  },
+                  { id: 'favorites', label: 'Favorites', icon: Heart, count: favorites.length },
+                  { id: 'history', label: 'Recently Played', icon: Clock, count: history.length },
+                ].map((item) => {
+                  const Icon = item.icon;
+                  const active = view === item.id;
                   return (
                     <button
-                      key={m.id}
-                      onClick={() => setView(m.id)}
-                      className={`p-2 rounded-xl ${
-                        view === m.id ? 'liquid-pill-active text-white' : 'text-white/65'
+                      key={item.id}
+                      onClick={() => setView(item.id)}
+                      className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-2xl text-xs font-medium transition cursor-pointer ${
+                        active
+                          ? 'liquid-pill-active text-white'
+                          : 'text-white/70 hover:text-white hover:bg-white/10'
                       }`}
                     >
-                      <Icon className="w-4 h-4" />
+                      <span className="flex items-center gap-2.5">
+                        <Icon className="w-4 h-4" />
+                        {item.label}
+                      </span>
+                      {typeof item.count === 'number' && item.count > 0 && (
+                        <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-white/12 text-white/80">
+                          {item.count}
+                        </span>
+                      )}
                     </button>
                   );
                 })}
+              </nav>
+
+              {/* Quick Playlists List */}
+              <div className="mt-4 pt-3 border-t border-white/12 flex-1 flex flex-col min-h-0">
+                <div className="flex items-center justify-between px-1 mb-2">
+                  <span className="text-[11px] font-semibold uppercase tracking-wider text-white/45">
+                    Your Playlists
+                  </span>
+                  <div className="flex items-center gap-1">
+                    <button
+                      onClick={() => setShowImportModal(true)}
+                      className="p-1 rounded-full text-white/55 hover:text-white hover:bg-white/12 transition"
+                      title="Import YouTube Playlist URL"
+                    >
+                      <Link2 className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      onClick={() => setShowCreatePlaylist(true)}
+                      className="p-1 rounded-full text-white/55 hover:text-white hover:bg-white/12 transition"
+                      title="Create New Playlist"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+
+                <div className="flex-1 overflow-y-auto space-y-1 pr-1">
+                  {playlists.length === 0 ? (
+                    <p className="text-[11px] text-white/40 px-2 py-2">
+                      No playlists yet. Click + to create one or import from YT Music.
+                    </p>
+                  ) : (
+                    playlists.map((pl) => (
+                      <button
+                        key={pl.id}
+                        onClick={() => {
+                          setSelectedPlaylistId(pl.id);
+                          setView('playlists');
+                        }}
+                        className={`w-full text-left px-3 py-2 rounded-xl text-xs truncate transition cursor-pointer ${
+                          view === 'playlists' && activePlaylist?.id === pl.id
+                            ? 'bg-white/16 text-white font-medium'
+                            : 'text-white/65 hover:text-white hover:bg-white/8'
+                        }`}
+                      >
+                        {pl.name}
+                      </button>
+                    ))
+                  )}
+                </div>
               </div>
-            </div>
+
+              {/* Local Storage & Mobile Access Footer */}
+              <div className="mt-3 pt-3 border-t border-white/10 text-[10px] text-white/45 space-y-1.5 px-1">
+                <div className="flex items-center justify-between">
+                  <span>{dbMode === 'postgres' ? 'Cloud Sync' : 'Local Storage'}</span>
+                  <span>{formatBytes(totalOfflineBytes)} offline</span>
+                </div>
+                {mobileUrl && !mobileUrl.includes('127.0.0.1') && (
+                  <button
+                    onClick={() => {
+                      navigator.clipboard?.writeText(mobileUrl).catch(() => {});
+                      notify(`Copied mobile URL: ${mobileUrl}`);
+                    }}
+                    className="w-full text-left px-2 py-1 rounded-lg bg-white/6 hover:bg-white/12 text-white/65 hover:text-white transition truncate"
+                    title="Open this URL on your phone (same Wi-Fi)"
+                  >
+                    📱 Phone: {mobileUrl}
+                  </button>
+                )}
+              </div>
+            </aside>
+          )}
+
+          {/* Mobile Top Header (Mobile UI Mode) */}
+          {isMobileUI && (
+            <header className="shrink-0 flex items-center justify-between liquid-glass rounded-2xl px-3.5 py-2">
+              <div className="flex items-center gap-2.5">
+                <HexogramLogo size={30} isPlaying={isPlaying} />
+                <span className="text-sm font-bold font-display text-white">Hexogram</span>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <button
+                  onClick={toggleUiMode}
+                  className="px-2.5 py-1.5 rounded-full bg-white/10 hover:bg-white/20 text-[11px] font-medium text-white/85 flex items-center gap-1.5"
+                  title="Switch to Desktop UI"
+                >
+                  <Monitor className="w-3.5 h-3.5" />
+                  Desktop
+                </button>
+                <button
+                  onClick={() => setShowAccountModal(true)}
+                  className="w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold text-white border border-white/20"
+                  style={{ background: user?.avatar_color || 'rgba(255,255,255,0.14)' }}
+                  title={user ? user.display_name : 'Sign In'}
+                >
+                  {user ? (user.display_name || user.username)[0].toUpperCase() : <User className="w-4 h-4" />}
+                </button>
+              </div>
+            </header>
+          )}
+
+          {/* Main Content Area */}
+          <main className="flex-1 min-w-0 overflow-y-auto pr-1 space-y-4">
+            {/* Mobile Library Sub-Tabs (Offline / Favorites / History) */}
+            {isMobileUI && (view === 'offline' || view === 'favorites' || view === 'history') && (
+              <div className="flex gap-1.5 p-1 rounded-full liquid-glass">
+                {[
+                  { id: 'offline', label: `Offline (${offlineTracks.length})` },
+                  { id: 'favorites', label: `Favorites (${favorites.length})` },
+                  { id: 'history', label: 'History' },
+                ].map((t) => (
+                  <button
+                    key={t.id}
+                    onClick={() => setView(t.id)}
+                    className={`flex-1 py-1.5 rounded-full text-xs font-medium transition ${
+                      view === t.id ? 'liquid-pill-active text-white' : 'text-white/65'
+                    }`}
+                  >
+                    {t.label}
+                  </button>
+                ))}
+              </div>
+            )}
 
             {/* VIEW: Search */}
             {view === 'search' && (
@@ -1140,6 +1275,26 @@ export default function App() {
                 onDownloadOffline={handleDownloadOffline}
                 onExportFile={handleExportFile}
                 onExportFx={handleExportWithFx}
+                isMobileUI={isMobileUI}
+              />
+            )}
+
+            {/* VIEW: Recap */}
+            {view === 'recap' && (
+              <RecapView
+                user={user}
+                onPlayTrack={handlePlayTrack}
+                onPlayList={(tracks, idx) => handlePlayList(tracks, idx)}
+                onSavePlaylist={async (name, tracks) => {
+                  if (!tracks.length) return;
+                  const created = await api.createPlaylist({
+                    name,
+                    description: 'Generated from Hexogram Recap',
+                    tracks,
+                  });
+                  setPlaylists((prev) => [created, ...prev]);
+                  notify(`Saved playlist "${name}"`);
+                }}
               />
             )}
 
@@ -1275,6 +1430,8 @@ export default function App() {
                                 onStartRadio={handleStartRadio}
                                 onDownloadOffline={handleDownloadOffline}
                                 onExportFile={handleExportFile}
+                                onExportFx={handleExportWithFx}
+                                isMobileUI={isMobileUI}
                                 onRemove={(t) => handleRemoveFromPlaylist(activePlaylist.id, t)}
                                 removeLabel="Remove from playlist"
                               />
@@ -1341,6 +1498,8 @@ export default function App() {
                         onAddToQueue={handleAddToQueue}
                         onAddToPlaylist={handleAddToPlaylist}
                         onExportFile={handleExportFile}
+                        onExportFx={handleExportWithFx}
+                        isMobileUI={isMobileUI}
                         onRemove={handleDeleteOffline}
                         removeLabel="Delete offline copy"
                       />
@@ -1394,6 +1553,8 @@ export default function App() {
                         onAddToPlaylist={handleAddToPlaylist}
                         onDownloadOffline={handleDownloadOffline}
                         onExportFile={handleExportFile}
+                        onExportFx={handleExportWithFx}
+                        isMobileUI={isMobileUI}
                       />
                     ))}
                   </div>
@@ -1447,6 +1608,8 @@ export default function App() {
                         onAddToPlaylist={handleAddToPlaylist}
                         onDownloadOffline={handleDownloadOffline}
                         onExportFile={handleExportFile}
+                        onExportFx={handleExportWithFx}
+                        isMobileUI={isMobileUI}
                       />
                     ))}
                   </div>
@@ -1475,6 +1638,7 @@ export default function App() {
         }}
         onSaveQueueAsPlaylist={handleSaveQueueAsPlaylist}
         downloadJobs={downloadJobs}
+        isMobileUI={isMobileUI}
       />
 
       {/* Synced Floating Lyrics Overlay */}
@@ -1485,10 +1649,73 @@ export default function App() {
         currentTime={currentTime}
         onSeek={handleSeek}
         zenMode={zenMode}
+        isMobileUI={isMobileUI}
       />
 
-      {/* Floating iOS Liquid Glass Player Dock */}
-      <PlayerDock
+      {/* Account Modal */}
+      <AccountModal
+        open={showAccountModal}
+        onClose={() => setShowAccountModal(false)}
+        user={user}
+        dbMode={dbMode}
+        onAuthChange={(nextUser) => {
+          setUser(nextUser);
+          refreshLibrary();
+          notify(nextUser ? `Signed in as ${nextUser.display_name}` : 'Switched to Guest Mode');
+        }}
+      />
+
+      {/* Player Dock (Desktop UI) OR iOS Mobile Player + Bottom Tab Bar (Mobile UI) */}
+      {isMobileUI ? (
+        <MobilePlayer
+          view={view}
+          onSetView={setView}
+          track={currentTrack}
+          isPlaying={isPlaying}
+          currentTime={currentTime}
+          duration={duration}
+          loadState={loadState}
+          shuffle={shuffle}
+          repeatMode={repeatMode}
+          fx={fx}
+          onUpdateFx={(patch) => setFx((prev) => ({ ...prev, ...patch, preset: 'custom' }))}
+          onApplyFxPreset={(preset) => {
+            setFx({ preset: preset.id, ...preset.values });
+            notify(`EQ Preset: ${preset.label}`);
+          }}
+          onResetFx={() => {
+            setFx(DEFAULT_FX);
+            notify('Equalizer & FX reset');
+          }}
+          fxExportProgress={fxExportProgress}
+          vizMode={vizMode}
+          onSetVizMode={setVizMode}
+          isFavorite={currentTrack ? favoriteIds.has(currentTrack.video_id) : false}
+          queueCount={queue.length}
+          showQueue={showQueue}
+          onToggleQueue={() => {
+            setShowQueue((v) => !v);
+            if (!showQueue) setShowLyrics(false);
+          }}
+          onToggleLyrics={() => {
+            setShowLyrics((v) => !v);
+            if (!showLyrics) setShowQueue(false);
+          }}
+          onTogglePlay={handleTogglePlay}
+          onPrev={handlePrev}
+          onNext={handleNext}
+          onSeek={handleSeek}
+          onToggleShuffle={() => setShuffle((s) => !s)}
+          onCycleRepeat={() =>
+            setRepeatMode((m) => (m === 'off' ? 'all' : m === 'all' ? 'one' : 'off'))
+          }
+          onToggleFavorite={handleToggleFavorite}
+          onDownloadOffline={handleDownloadOffline}
+          onExportFile={handleExportFile}
+          onExportFx={handleExportWithFx}
+        />
+      ) : (
+        <PlayerDock
         track={currentTrack}
         isPlaying={isPlaying}
         currentTime={currentTime}
@@ -1563,6 +1790,7 @@ export default function App() {
         onExportFile={handleExportFile}
         onExportFx={handleExportWithFx}
       />
+      )}
 
       {/* Modal: Create Playlist */}
       {showCreatePlaylist && (

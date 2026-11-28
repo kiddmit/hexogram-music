@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { X, Loader2, Mic2 } from 'lucide-react';
 import { api } from '../api';
 
-export function LyricsOverlay({ open, onClose, track, currentTime, onSeek, zenMode = false }) {
+export function LyricsOverlay({ open, onClose, track, currentTime, onSeek, zenMode = false, isMobileUI = false }) {
   const [lyrics, setLyrics] = useState(null);
   const [loading, setLoading] = useState(false);
   const activeLineRef = useRef(null);
@@ -49,6 +49,8 @@ export function LyricsOverlay({ open, onClose, track, currentTime, onSeek, zenMo
       className={
         zenMode
           ? 'fixed inset-x-4 top-20 bottom-36 z-20 max-w-2xl mx-auto flex flex-col overflow-hidden pointer-events-auto'
+          : isMobileUI
+          ? 'fixed top-16 inset-x-3 bottom-36 z-30 liquid-glass-strong rounded-3xl flex flex-col overflow-hidden'
           : 'fixed top-4 right-4 bottom-28 w-[380px] max-w-[calc(100vw-2rem)] z-30 liquid-glass-strong rounded-3xl flex flex-col overflow-hidden'
       }
     >

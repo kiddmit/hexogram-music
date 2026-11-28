@@ -66,6 +66,7 @@ export function SearchView({
   onDownloadOffline,
   onExportFile,
   onExportFx,
+  isMobileUI = false,
 }) {
   const [query, setQuery] = useState('');
   const [artist, setArtist] = useState('');
@@ -73,7 +74,7 @@ export function SearchView({
   const [version, setVersion] = useState('');
   const [duration, setDuration] = useState('any');
   const [searchType, setSearchType] = useState('songs');
-  const [showAdvanced, setShowAdvanced] = useState(true);
+  const [showAdvanced, setShowAdvanced] = useState(!isMobileUI);
 
   const [results, setResults] = useState([]);
   const [loading, setLoading] = useState(false);
@@ -434,6 +435,7 @@ export function SearchView({
                 onDownloadOffline={onDownloadOffline}
                 onExportFile={onExportFile}
                 onExportFx={onExportFx}
+                isMobileUI={isMobileUI}
               />
             ))}
           </div>

@@ -13,6 +13,7 @@ import {
   CheckCircle2,
   Loader2,
   GripVertical,
+  MoreHorizontal,
 } from 'lucide-react';
 
 export function TrackRow({
@@ -35,6 +36,7 @@ export function TrackRow({
   onExportFx,
   onRemove,
   removeLabel = 'Remove',
+  isMobileUI = false,
   draggable = false,
   onDragStart,
   onDragOver,
@@ -42,6 +44,7 @@ export function TrackRow({
 }) {
   const [showPlaylistMenu, setShowPlaylistMenu] = useState(false);
   const [showDownloadMenu, setShowDownloadMenu] = useState(false);
+  const [showMobileMenu, setShowMobileMenu] = useState(false);
 
   const isDownloading = activeDownload && activeDownload.status !== 'done' && activeDownload.status !== 'error';
 
@@ -153,7 +156,125 @@ export function TrackRow({
       )}
 
       {/* Action Buttons */}
-      <div className="flex items-center gap-1 shrink-0">
+      {isMobileUI ? (
+        <div className="flex items-center gap-1 shrink-0 relative">
+          {onToggleFavorite && (
+            <button
+              onClick={() => onToggleFavorite(track)}
+              className={`p-1.5 rounded-full ${isFavorite ? 'text-pink-400' : 'text-white/55'}`}
+            >
+              <Heart className={`w-4 h-4 ${isFavorite ? 'fill-pink-400' : ''}`} />
+            </button>
+          )}
+          <button
+            onClick={() => setShowMobileMenu((v) => !v)}
+            className="p-1.5 rounded-full text-white/65 hover:text-white hover:bg-white/10"
+            aria-label="Track options"
+          >
+            <MoreHorizontal className="w-4 h-4" />
+          </button>
+
+          {showMobileMenu && (
+            <div className="absolute right-0 top-9 z-40 w-56 rounded-2xl liquid-glass-strong p-2 shadow-2xl space-y-1">
+              {onPlayNext && (
+                <button
+                  onClick={() => {
+                    onPlayNext(track);
+                    setShowMobileMenu(false);
+                  }}
+                  className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-xs text-white/90 hover:bg-white/15"
+                >
+                  <ListPlus className="w-4 h-4" /> Play Next
+                </button>
+              )}
+              {onAddToQueue && (
+                <button
+                  onClick={() => {
+                    onAddToQueue(track);
+                    setShowMobileMenu(false);
+                  }}
+                  className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-xs text-white/90 hover:bg-white/15"
+                >
+                  <ListEnd className="w-4 h-4" /> Add to Queue
+                </button>
+              )}
+              {onStartRadio && (
+                <button
+                  onClick={() => {
+                    onStartRadio(track);
+                    setShowMobileMenu(false);
+                  }}
+                  className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-xs text-white/90 hover:bg-white/15"
+                >
+                  <Radio className="w-4 h-4" /> More Like This
+                </button>
+              )}
+              {onDownloadOffline && (
+                <button
+                  onClick={() => {
+                    onDownloadOffline(track);
+                    setShowMobileMenu(false);
+                  }}
+                  className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-xs text-white/90 hover:bg-white/15"
+                >
+                  <HardDriveDownload className="w-4 h-4 text-emerald-300" /> Save to App (Offline)
+                </button>
+              )}
+              {onExportFile && (
+                <button
+                  onClick={() => {
+                    onExportFile(track);
+                    setShowMobileMenu(false);
+                  }}
+                  className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-xs text-white/90 hover:bg-white/15"
+                >
+                  <Download className="w-4 h-4 text-sky-300" /> Export Original (.mp4)
+                </button>
+              )}
+              {onExportFx && (
+                <button
+                  onClick={() => {
+                    onExportFx(track);
+                    setShowMobileMenu(false);
+                  }}
+                  className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-xs text-white/90 hover:bg-white/15"
+                >
+                  <Download className="w-4 h-4 text-fuchsia-300" /> Export with FX (.mp4)
+                </button>
+              )}
+              {onAddToPlaylist && playlists.length > 0 && (
+                <div className="pt-1 border-t border-white/10">
+                  <p className="px-2.5 py-1 text-[10px] text-white/45 uppercase">Add to Playlist</p>
+                  {playlists.slice(0, 4).map((pl) => (
+                    <button
+                      key={pl.id}
+                      onClick={() => {
+                        onAddToPlaylist(pl.id, track);
+                        setShowMobileMenu(false);
+                      }}
+                      className="w-full text-left px-2.5 py-1.5 rounded-xl text-xs text-white/85 hover:bg-white/15 truncate"
+                    >
+                      + {pl.name}
+                    </button>
+                  ))}
+                </div>
+              )}
+              {onRemove && (
+                <button
+                  onClick={() => {
+                    onRemove(track);
+                    setShowMobileMenu(false);
+                  }}
+                  className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-xs text-rose-300 hover:bg-rose-500/15"
+                >
+                  <Trash2 className="w-4 h-4" /> {removeLabel}
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+      ) : (
+        <div className="flex items-center gap-1 shrink-0">
         {onToggleFavorite && (
           <button
             onClick={() => onToggleFavorite(track)}
@@ -340,7 +461,8 @@ export function TrackRow({
             <Trash2 className="w-4 h-4" />
           </button>
         )}
-      </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -1,9 +1,30 @@
 const API_BASE = '/api';
 
+export function getAuthToken() {
+  try {
+    return localStorage.getItem('hexogram_token') || '';
+  } catch {
+    return '';
+  }
+}
+
+export function setAuthToken(token) {
+  try {
+    if (token) localStorage.setItem('hexogram_token', token);
+    else localStorage.removeItem('hexogram_token');
+  } catch {}
+}
+
 async function request(path, options = {}) {
+  const token = getAuthToken();
+  const headers = {
+    'Content-Type': 'application/json',
+    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    ...(options.headers || {}),
+  };
   const res = await fetch(`${API_BASE}${path}`, {
-    headers: { 'Content-Type': 'application/json', ...(options.headers || {}) },
     ...options,
+    headers,
   });
   if (!res.ok) {
     let msg = `Request failed (${res.status})`;
@@ -76,6 +97,21 @@ export const api = {
   getHistory: () => request('/history'),
   addHistory: (track) => request('/history', { method: 'POST', body: JSON.stringify(track) }),
   clearHistory: () => request('/history', { method: 'DELETE' }),
+
+  // Auth / Accounts
+  authMe: () => request('/auth/me'),
+  authRegister: (payload) => request('/auth/register', { method: 'POST', body: JSON.stringify(payload) }),
+  authLogin: (payload) => request('/auth/login', { method: 'POST', body: JSON.stringify(payload) }),
+
+  // Recaps & Listening Log
+  logPlay: (payload) => request('/recap/log', { method: 'POST', body: JSON.stringify(payload) }),
+  getRecap: ({ startTs = null, endTs = null } = {}) => {
+    const params = new URLSearchParams();
+    if (startTs !== null) params.set('start_ts', String(startTs));
+    if (endTs !== null) params.set('end_ts', String(endTs));
+    const qs = params.toString();
+    return request(`/recap${qs ? `?${qs}` : ''}`);
+  },
 
   // Saved Search Filters
   getSavedFilters: () => request('/saved-filters'),
