@@ -403,12 +403,14 @@ def resolve_stream(video_id: str) -> Dict[str, Any]:
 
 def _parse_lrc(lrc_text: str) -> List[Dict[str, Any]]:
     lines = []
-    pattern = re.compile(r"\[(\d+):(\d+(?:\.\d+)?)\](.*)")
+    pattern = re.compile(r"\[(\d+):(\d+(?:\.\d+)?)\]")
     for raw_line in lrc_text.splitlines():
         matches = list(pattern.finditer(raw_line))
         if not matches:
             continue
         text = raw_line[matches[-1].end():].strip()
+        # Strip optional enhanced-LRC inline word timestamps like <00:12.34>
+        text = re.sub(r"<\d+:\d+(?:\.\d+)?>", "", text).strip()
         for m in matches:
             mins = int(m.group(1))
             secs = float(m.group(2))
