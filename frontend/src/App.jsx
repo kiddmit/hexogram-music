@@ -140,6 +140,11 @@ export default function App() {
   const audioCtxRef = useRef(null);
   const analyserRef = useRef(null);
   const fxNodesRef = useRef(null);
+  const ytPlayerRef = useRef(null);
+  const ytHostRef = useRef(null);
+  const [useYtEmbed, setUseYtEmbed] = useState(false);
+  const useYtEmbedRef = useRef(false);
+  const handleNextRef = useRef(null);
   const searchInputRef = useRef(null);
   const exportedJobsRef = useRef(new Set());
   const loadTimerRef = useRef(null);
@@ -400,6 +405,91 @@ export default function App() {
     fxNodesRef.current = { bass, mid, treble, dryGain, echoWet, reverbWet };
   }, []);
 
+  // Load official YouTube IFrame API once for seamless fallback when cloud stream is blocked
+  const ensureYtPlayer = useCallback(() => {
+    return new Promise((resolve) => {
+      if (ytPlayerRef.current) {
+        resolve(ytPlayerRef.current);
+        return;
+      }
+      const init = () => {
+        if (ytPlayerRef.current || !ytHostRef.current || !window.YT?.Player) {
+          resolve(ytPlayerRef.current);
+          return;
+        }
+        ytPlayerRef.current = new window.YT.Player(ytHostRef.current, {
+          height: '1',
+          width: '1',
+          playerVars: {
+            autoplay: 1,
+            controls: 0,
+            playsinline: 1,
+            rel: 0,
+          },
+          events: {
+            onReady: (ev) => resolve(ev.target),
+            onStateChange: (ev) => {
+              const st = ev.data;
+              if (st === 1) {
+                // PLAYING
+                setIsPlaying(true);
+                setLoadState({ loading: false, percent: 100, label: '', source: 'yt_embed' });
+                const d = ev.target.getDuration?.();
+                if (d && isFinite(d)) setDuration(d);
+              } else if (st === 2) {
+                // PAUSED
+                setIsPlaying(false);
+              } else if (st === 0) {
+                // ENDED
+                handleNextRef.current?.();
+              }
+            },
+            onError: () => {
+              setLoadState({ loading: false, percent: 100, label: '', source: 'yt_embed' });
+              setIsPlaying(false);
+              notify('Could not play this track');
+            },
+          },
+        });
+      };
+
+      if (window.YT?.Player) {
+        init();
+        return;
+      }
+      const prevReady = window.onYouTubeIframeAPIReady;
+      window.onYouTubeIframeAPIReady = () => {
+        prevReady?.();
+        init();
+      };
+      if (!document.querySelector('script[src="https://www.youtube.com/iframe_api"]')) {
+        const tag = document.createElement('script');
+        tag.src = 'https://www.youtube.com/iframe_api';
+        document.body.appendChild(tag);
+      }
+    });
+  }, [notify]);
+
+  // Poll YouTube IFrame time when in embed fallback mode
+  useEffect(() => {
+    useYtEmbedRef.current = useYtEmbed;
+    if (!useYtEmbed) return;
+    const id = setInterval(() => {
+      const p = ytPlayerRef.current;
+      if (!p || typeof p.getCurrentTime !== 'function') return;
+      const t = p.getCurrentTime();
+      const d = p.getDuration?.();
+      if (isFinite(t)) {
+        setCurrentTime(t);
+        if (abLoop.a !== null && abLoop.b !== null && t >= abLoop.b) {
+          p.seekTo(abLoop.a, true);
+        }
+      }
+      if (d && isFinite(d) && d > 0) setDuration(d);
+    }, 350);
+    return () => clearInterval(id);
+  }, [useYtEmbed, abLoop]);
+
   // Apply Live Equalizer, Echo, Reverb & Speed FX
   useEffect(() => {
     const audio = audioRef.current;
@@ -408,6 +498,11 @@ export default function App() {
       if ('preservesPitch' in audio) {
         audio.preservesPitch = fx.preservePitch;
       }
+    }
+    if (useYtEmbedRef.current && ytPlayerRef.current?.setPlaybackRate) {
+      try {
+        ytPlayerRef.current.setPlaybackRate(fx.speed);
+      } catch {}
     }
     const nodes = fxNodesRef.current;
     if (nodes) {
@@ -453,7 +548,15 @@ export default function App() {
     const isLocalOffline = offlineIds.has(currentTrack.video_id);
 
     const loadTrack = async () => {
+      // Stop any previous YouTube embed playback first
+      try {
+        ytPlayerRef.current?.stopVideo?.();
+      } catch {}
+
+      let streamReady = false;
       if (isLocalOffline) {
+        streamReady = true;
+        setUseYtEmbed(false);
         setLoadState({
           loading: true,
           percent: 85,
@@ -463,27 +566,61 @@ export default function App() {
       } else {
         setLoadState({
           loading: true,
-          percent: 8,
+          percent: 12,
           label: 'Resolving YouTube Music stream',
           source: 'stream',
         });
-        // Smooth progress tick while yt-dlp resolves stream (8% -> 38%)
         loadTimerRef.current = setInterval(() => {
           setLoadState((prev) =>
-            prev.loading && prev.percent < 38
-              ? { ...prev, percent: Math.min(38, prev.percent + 4) }
+            prev.loading && prev.percent < 42
+              ? { ...prev, percent: Math.min(42, prev.percent + 5) }
               : prev
           );
         }, 180);
 
         try {
           await api.streamInfo(currentTrack.video_id);
-        } catch {}
+          streamReady = true;
+        } catch {
+          streamReady = false;
+        }
         clearInterval(loadTimerRef.current);
         if (cancelled) return;
+      }
+
+      // If direct audio stream failed (e.g. cloud IP bot check on Render), seamlessly use official YouTube Player
+      if (!streamReady) {
+        if (audioRef.current) {
+          audioRef.current.pause();
+          audioRef.current.removeAttribute('src');
+        }
+        setUseYtEmbed(true);
         setLoadState({
           loading: true,
-          percent: 45,
+          percent: 72,
+          label: 'Switching to YouTube Player',
+          source: 'yt_embed',
+        });
+        const player = await ensureYtPlayer();
+        if (cancelled || !player) return;
+        try {
+          player.setVolume(muted ? 0 : Math.round(volume * 100));
+          player.loadVideoById(currentTrack.video_id);
+          player.playVideo();
+          api.addHistory(currentTrack).then(() => {
+            api.getHistory().then((h) => setHistory(h.tracks || [])).catch(() => {});
+          }).catch(() => {});
+        } catch {
+          setLoadState({ loading: false, percent: 100, label: '', source: 'yt_embed' });
+        }
+        return;
+      }
+
+      setUseYtEmbed(false);
+      if (!isLocalOffline) {
+        setLoadState({
+          loading: true,
+          percent: 55,
           label: 'Buffering audio',
           source: 'stream',
         });
@@ -499,7 +636,6 @@ export default function App() {
       audio.volume = muted ? 0 : volume;
       audio.playbackRate = fx.speed;
       if ('preservesPitch' in audio) audio.preservesPitch = fx.preservePitch;
-      // Ensure live FX nodes match current state right after graph init
       if (fxNodesRef.current) {
         fxNodesRef.current.bass.gain.value = fx.bass;
         fxNodesRef.current.mid.gain.value = fx.mid;
@@ -540,6 +676,11 @@ export default function App() {
   useEffect(() => {
     if (audioRef.current) {
       audioRef.current.volume = muted ? 0 : volume;
+    }
+    if (ytPlayerRef.current?.setVolume) {
+      try {
+        ytPlayerRef.current.setVolume(muted ? 0 : Math.round(volume * 100));
+      } catch {}
     }
   }, [volume, muted]);
 
@@ -624,8 +765,19 @@ export default function App() {
   };
 
   const handleTogglePlay = () => {
+    if (!currentTrack) return;
+    if (useYtEmbedRef.current && ytPlayerRef.current) {
+      if (isPlaying) {
+        ytPlayerRef.current.pauseVideo?.();
+        setIsPlaying(false);
+      } else {
+        ytPlayerRef.current.playVideo?.();
+        setIsPlaying(true);
+      }
+      return;
+    }
     const audio = audioRef.current;
-    if (!audio || !currentTrack) return;
+    if (!audio) return;
     ensureAudioGraph();
     if (audioCtxRef.current?.state === 'suspended') {
       audioCtxRef.current.resume().catch(() => {});
@@ -688,7 +840,14 @@ export default function App() {
     }
   };
 
+  handleNextRef.current = handleNext;
+
   const handleSeek = (val) => {
+    if (useYtEmbedRef.current && ytPlayerRef.current?.seekTo) {
+      ytPlayerRef.current.seekTo(val, true);
+      setCurrentTime(val);
+      return;
+    }
     if (audioRef.current) {
       audioRef.current.currentTime = val;
       setCurrentTime(val);
@@ -940,10 +1099,28 @@ export default function App() {
 
   return (
     <div className="relative h-screen w-screen overflow-hidden select-none">
+      {/* Hidden YouTube Official IFrame Fallback Host (used automatically when cloud direct stream is blocked) */}
+      <div className="fixed -left-[9999px] -top-[9999px] w-1 h-1 opacity-0 pointer-events-none">
+        <div ref={ytHostRef} />
+      </div>
+
       {/* Hidden Audio Element (connected to Web Audio API) */}
       <audio
         ref={audioRef}
         crossOrigin="anonymous"
+        onError={() => {
+          if (currentTrack && !useYtEmbedRef.current) {
+            setUseYtEmbed(true);
+            ensureYtPlayer().then((player) => {
+              if (!player) return;
+              player.setVolume(muted ? 0 : Math.round(volume * 100));
+              player.loadVideoById(currentTrack.video_id);
+              player.playVideo();
+            });
+          } else {
+            setLoadState({ loading: false, percent: 100, label: '', source: 'stream' });
+          }
+        }}
         onTimeUpdate={(e) => {
           const t = e.target.currentTime;
           setCurrentTime(t);

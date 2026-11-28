@@ -39,6 +39,34 @@ def _find_ffmpeg() -> Optional[str]:
 FFMPEG_PATH = _find_ffmpeg()
 HAS_FFMPEG = FFMPEG_PATH is not None
 
+# Optional YouTube cookies from environment variable (for cloud hosting like Render)
+_COOKIE_FILE_PATH: Optional[str] = None
+_YT_COOKIES_ENV = os.environ.get("YT_COOKIES", "").strip()
+if _YT_COOKIES_ENV:
+    try:
+        cookie_file = db.DATA_DIR / "yt_cookies.txt"
+        cookie_file.write_text(_YT_COOKIES_ENV, encoding="utf-8")
+        _COOKIE_FILE_PATH = str(cookie_file)
+    except Exception:
+        _COOKIE_FILE_PATH = None
+
+
+def _base_ydl_opts() -> Dict[str, Any]:
+    opts: Dict[str, Any] = {
+        "quiet": True,
+        "no_warnings": True,
+        "noplaylist": True,
+        "socket_timeout": 15,
+        "extractor_args": {
+            "youtube": {
+                "player_client": ["android_vr", "ios", "web"],
+            }
+        },
+    }
+    if _COOKIE_FILE_PATH and os.path.exists(_COOKIE_FILE_PATH):
+        opts["cookiefile"] = _COOKIE_FILE_PATH
+    return opts
+
 
 def _upgrade_thumbnail(thumbnails: Optional[List[Dict[str, Any]]]) -> str:
     if not thumbnails:
@@ -258,14 +286,11 @@ def resolve_stream(video_id: str) -> Dict[str, Any]:
         if cached and cached["expires_at"] > now:
             return cached
 
-    url = f"https://music.youtube.com/watch?v={video_id}"
+    url = f"https://www.youtube.com/watch?v={video_id}"
     ydl_opts = {
+        **_base_ydl_opts(),
         "format": "bestaudio[ext=m4a]/bestaudio[ext=webm]/bestaudio/best",
-        "quiet": True,
-        "no_warnings": True,
-        "noplaylist": True,
         "extract_flat": False,
-        "socket_timeout": 15,
     }
     with yt_dlp.YoutubeDL(ydl_opts) as ydl:
         info = ydl.extract_info(url, download=False)
@@ -458,11 +483,9 @@ def start_download_job(track: Dict[str, Any], mode: str = "offline") -> Dict[str
                 fmt = "bestaudio[ext=m4a]/bestaudio[ext=webm]/bestaudio/best"
 
             ydl_opts: Dict[str, Any] = {
+                **_base_ydl_opts(),
                 "format": fmt,
                 "outtmpl": out_tmpl,
-                "quiet": True,
-                "no_warnings": True,
-                "noplaylist": True,
                 "overwrites": True,
                 "progress_hooks": [progress_hook],
             }

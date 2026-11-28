@@ -65,25 +65,39 @@ export function VisualizerCanvas({ analyserRef, mode = 'aurora', palette, isPlay
       let mid = 0;
       let treble = 0;
 
+      let hasSignal = false;
       if (analyser && isPlaying) {
         analyser.getByteFrequencyData(freqData);
-        for (let i = 0; i < 16; i++) bass += freqData[i];
-        for (let i = 16; i < 80; i++) mid += freqData[i];
-        for (let i = 80; i < 180; i++) treble += freqData[i];
-        bass = bass / (16 * 255);
-        mid = mid / (64 * 255);
-        treble = treble / (100 * 255);
-      } else {
-        // Gentle breathing idle wave when paused
-        bass = 0.14 + Math.sin(t * 1.1) * 0.06;
-        mid = 0.12 + Math.cos(t * 0.85) * 0.05;
-        treble = 0.1 + Math.sin(t * 1.4) * 0.04;
+        let energySum = 0;
+        for (let i = 0; i < 64; i++) energySum += freqData[i];
+        if (energySum > 40) {
+          hasSignal = true;
+          for (let i = 0; i < 16; i++) bass += freqData[i];
+          for (let i = 16; i < 80; i++) mid += freqData[i];
+          for (let i = 80; i < 180; i++) treble += freqData[i];
+          bass = bass / (16 * 255);
+          mid = mid / (64 * 255);
+          treble = treble / (100 * 255);
+        }
+      }
+
+      if (!hasSignal) {
+        // Lively rhythmic motion when playing via YouTube Embed, or gentle breathing when paused
+        const amp = isPlaying ? 2.4 : 1.0;
+        const speed = isPlaying ? 2.6 : 1.1;
+        bass = (0.14 + Math.abs(Math.sin(t * speed)) * 0.14) * amp;
+        mid = (0.12 + Math.abs(Math.cos(t * speed * 0.85)) * 0.12) * amp;
+        treble = (0.1 + Math.abs(Math.sin(t * speed * 1.4)) * 0.1) * amp;
         for (let i = 0; i < freqData.length; i++) {
-          freqData[i] = Math.max(
-            0,
-            Math.round(
-              (28 + Math.sin(t * 1.8 + i * 0.18) * 18 + Math.cos(t * 0.9 - i * 0.09) * 14) *
-                (1 - i / freqData.length)
+          freqData[i] = Math.min(
+            255,
+            Math.max(
+              0,
+              Math.round(
+                (28 + Math.sin(t * speed * 1.5 + i * 0.18) * 24 + Math.cos(t * speed - i * 0.09) * 18) *
+                  amp *
+                  (1 - i / freqData.length)
+              )
             )
           );
         }
