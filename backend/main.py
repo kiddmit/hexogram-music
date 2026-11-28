@@ -50,6 +50,7 @@ class CreatePlaylistModel(BaseModel):
 class UpdatePlaylistModel(BaseModel):
     name: Optional[str] = None
     description: Optional[str] = None
+    cover_url: Optional[str] = None
 
 
 class ReorderModel(BaseModel):
@@ -94,6 +95,13 @@ class PlayLogModel(BaseModel):
     viz_mode: str = "aurora"
 
 
+def _get_guest_id(request: Request) -> str:
+    raw = (request.headers.get("x-hexogram-guest") or "").strip()
+    if raw and len(raw) <= 64 and all(c.isalnum() or c in "-_" for c in raw):
+        return f"guest_{raw}" if not raw.startswith("guest_") else raw
+    return "guest"
+
+
 def _get_user_id(request: Request) -> str:
     auth = request.headers.get("authorization") or ""
     if auth.lower().startswith("bearer "):
@@ -101,20 +109,20 @@ def _get_user_id(request: Request) -> str:
         user = db.verify_token(token)
         if user:
             return user["id"]
-    return "guest"
+    return _get_guest_id(request)
 
 
 # ---------- Auth / Accounts ----------
 
 @app.post("/api/auth/register")
-def auth_register(body: RegisterModel):
+def auth_register(body: RegisterModel, request: Request):
     try:
         user = db.register_user(body.username, body.password, body.display_name)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     if body.migrate_guest:
         try:
-            db.migrate_guest_data_to_user(user["id"])
+            db.migrate_guest_data_to_user(user["id"], guest_id=_get_guest_id(request))
         except Exception:
             pass
     token = db.create_token(user)
@@ -195,6 +203,11 @@ async def get_moods():
 async def get_mood_tracks(params: str = Query(...)):
     tracks = await asyncio.to_thread(yt.get_mood_tracks, params)
     return {"tracks": tracks}
+
+
+@app.get("/api/charts")
+async def get_charts(country: str = Query(default="ZZ")):
+    return await asyncio.to_thread(yt.get_charts, country)
 
 
 @app.get("/api/radio/{video_id}")
@@ -430,7 +443,9 @@ def create_playlist(body: CreatePlaylistModel, request: Request):
 
 @app.patch("/api/playlists/{playlist_id}")
 def update_playlist(playlist_id: str, body: UpdatePlaylistModel, request: Request):
-    pl = db.update_playlist(playlist_id, body.name, body.description, user_id=_get_user_id(request))
+    pl = db.update_playlist(
+        playlist_id, body.name, body.description, body.cover_url, user_id=_get_user_id(request)
+    )
     if not pl:
         raise HTTPException(status_code=404, detail="Playlist not found")
     return pl

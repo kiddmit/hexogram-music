@@ -20,6 +20,7 @@ import {
   Download,
   Loader2,
   RotateCcw,
+  Video,
 } from 'lucide-react';
 import { FX_PRESETS } from '../utils/audioFx';
 
@@ -57,8 +58,10 @@ export function MobilePlayer({
   isFavorite,
   queueCount,
   showQueue,
+  showVideo,
   onToggleQueue,
   onToggleLyrics,
+  onToggleVideo,
   onTogglePlay,
   onPrev,
   onNext,
@@ -217,7 +220,19 @@ export function MobilePlayer({
                 </div>
 
                 {/* Quick Utility Row */}
-                <div className="w-full max-w-sm grid grid-cols-4 gap-2">
+                <div className="w-full max-w-sm grid grid-cols-5 gap-1.5">
+                  <button
+                    onClick={() => {
+                      setExpanded(false);
+                      onToggleVideo();
+                    }}
+                    className={`py-2.5 rounded-2xl liquid-pill flex flex-col items-center gap-1 text-[10px] ${
+                      showVideo ? 'liquid-pill-active text-white' : 'text-white/85'
+                    }`}
+                  >
+                    <Video className="w-4 h-4" />
+                    Video
+                  </button>
                   <button
                     onClick={() => {
                       setExpanded(false);

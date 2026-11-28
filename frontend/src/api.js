@@ -15,10 +15,28 @@ export function setAuthToken(token) {
   } catch {}
 }
 
+export function getGuestId() {
+  try {
+    let id = localStorage.getItem('hexogram_guest_id');
+    if (!id) {
+      id =
+        (typeof crypto !== 'undefined' && crypto.randomUUID
+          ? crypto.randomUUID()
+          : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`);
+      localStorage.setItem('hexogram_guest_id', id);
+    }
+    return id;
+  } catch {
+    return 'local';
+  }
+}
+
 async function request(path, options = {}) {
   const token = getAuthToken();
+  const guestId = getGuestId();
   const headers = {
     'Content-Type': 'application/json',
+    'X-Hexogram-Guest': guestId,
     ...(token ? { Authorization: `Bearer ${token}` } : {}),
     ...(options.headers || {}),
   };
@@ -48,6 +66,7 @@ export const api = {
 
   getMoods: () => request('/moods'),
   getMoodTracks: (params) => request(`/moods/tracks?params=${encodeURIComponent(params)}`),
+  getCharts: (country = 'ZZ') => request(`/charts?country=${encodeURIComponent(country)}`),
   getRadio: (videoId) => request(`/radio/${encodeURIComponent(videoId)}`),
   importPlaylist: (url) => request(`/import-playlist?url=${encodeURIComponent(url)}`),
 

@@ -17,11 +17,15 @@ import {
   Monitor,
   User,
   Download,
+  Flame,
+  Camera,
+  Video,
 } from 'lucide-react';
 import { api } from './api';
 import { HexogramLogo } from './components/HexogramLogo';
 import { VisualizerCanvas } from './components/VisualizerCanvas';
 import { SearchView } from './components/SearchView';
+import { ChartsView } from './components/ChartsView';
 import { TrackRow } from './components/TrackRow';
 import { QueuePanel } from './components/QueuePanel';
 import { LyricsOverlay } from './components/LyricsOverlay';
@@ -39,6 +43,12 @@ import {
   createReverbImpulse,
   exportTrackWithFx,
 } from './utils/audioFx';
+import {
+  listDeviceOfflineTracks,
+  saveTrackOfflineToDevice,
+  getDeviceOfflineBlobUrl,
+  deleteDeviceOfflineTrack,
+} from './utils/offlineDb';
 
 function formatBytes(bytes) {
   if (!bytes) return '0 MB';
@@ -125,7 +135,10 @@ export default function App() {
   const [zenMode, setZenMode] = useState(false);
   const [showQueue, setShowQueue] = useState(false);
   const [showLyrics, setShowLyrics] = useState(false);
+  const [showVideo, setShowVideo] = useState(false);
   const [toast, setToast] = useState(null);
+  const coverInputRef = useRef(null);
+  const offlineBlobUrlRef = useRef(null);
 
   // Modals
   const [showCreatePlaylist, setShowCreatePlaylist] = useState(false);
@@ -174,13 +187,13 @@ export default function App() {
   // Load local library on mount (with automatic browser localStorage restore for ephemeral cloud hosting)
   const refreshLibrary = useCallback(async () => {
     try {
-      const [pls, favs, hist, off, filts, dls, net] = await Promise.all([
-        api.getPlaylists(),
-        api.getFavorites(),
-        api.getHistory(),
-        api.getOffline(),
-        api.getSavedFilters(),
-        api.getDownloads(),
+      const [pls, favs, hist, deviceOff, filts, dls, net] = await Promise.all([
+        api.getPlaylists().catch(() => ({ playlists: [] })),
+        api.getFavorites().catch(() => ({ tracks: [] })),
+        api.getHistory().catch(() => ({ tracks: [] })),
+        listDeviceOfflineTracks(),
+        api.getSavedFilters().catch(() => ({ filters: [] })),
+        api.getDownloads().catch(() => ({ jobs: [] })),
         api.networkInfo().catch(() => ({})),
       ]);
 
@@ -225,7 +238,7 @@ export default function App() {
       setPlaylists(loadedPlaylists);
       setFavorites(loadedFavorites);
       setHistory(hist.tracks || []);
-      setOfflineTracks(off.tracks || []);
+      setOfflineTracks(deviceOff || []);
       setSavedFilters(loadedFilters);
       setDownloadJobs(dls.jobs || []);
       if (net?.mobile_url) setMobileUrl(net.mobile_url);
@@ -555,13 +568,18 @@ export default function App() {
       } catch {}
 
       let streamReady = false;
+      let offlineBlobUrl = null;
       if (isLocalOffline) {
+        offlineBlobUrl = await getDeviceOfflineBlobUrl(currentTrack.video_id);
+      }
+
+      if (offlineBlobUrl) {
         streamReady = true;
         setUseYtEmbed(false);
         setLoadState({
           loading: true,
-          percent: 85,
-          label: 'Loading from Offline Library',
+          percent: 95,
+          label: 'Instant Offline Play',
           source: 'offline',
         });
       } else {
@@ -633,7 +651,16 @@ export default function App() {
         audioCtxRef.current.resume().catch(() => {});
       }
 
-      audio.src = api.streamUrl(currentTrack.video_id);
+      if (offlineBlobUrlRef.current) {
+        URL.revokeObjectURL(offlineBlobUrlRef.current);
+        offlineBlobUrlRef.current = null;
+      }
+      if (offlineBlobUrl) {
+        offlineBlobUrlRef.current = offlineBlobUrl;
+        audio.src = offlineBlobUrl;
+      } else {
+        audio.src = api.streamUrl(currentTrack.video_id);
+      }
       audio.volume = muted ? 0 : volume;
       audio.playbackRate = fx.speed;
       if ('preservesPitch' in audio) audio.preservesPitch = fx.preservePitch;
@@ -936,14 +963,45 @@ export default function App() {
     }
   };
 
-  // Two-Mode Downloading
+  // Two-Mode Downloading (Device-Private IndexedDB Offline + MP4 File Export)
   const handleDownloadOffline = async (track) => {
+    const jobId = `off-${Date.now()}-${track.video_id}`;
+    setDownloadJobs((prev) => [
+      {
+        id: jobId,
+        video_id: track.video_id,
+        mode: 'offline',
+        title: track.title,
+        artist: track.artist,
+        status: 'downloading',
+        percent: 5,
+        error: '',
+      },
+      ...prev,
+    ]);
+    notify(`Saving "${track.title}" to device for offline play…`);
     try {
-      const job = await api.startDownload(track, 'offline');
-      setDownloadJobs((prev) => [job, ...prev]);
-      notify(`Saving "${track.title}" to Offline Library…`);
-    } catch {
-      notify('Failed to start offline save');
+      await saveTrackOfflineToDevice(track, (pct) => {
+        setDownloadJobs((prev) =>
+          prev.map((j) =>
+            j.id === jobId
+              ? { ...j, percent: pct, status: pct >= 100 ? 'done' : 'downloading' }
+              : j
+          )
+        );
+      });
+      const updated = await listDeviceOfflineTracks();
+      setOfflineTracks(updated);
+      notify(`Saved offline on this device: ${track.title}`);
+    } catch (err) {
+      setDownloadJobs((prev) =>
+        prev.map((j) =>
+          j.id === jobId
+            ? { ...j, status: 'error', error: err.message || 'Offline save failed' }
+            : j
+        )
+      );
+      notify('Offline save failed (cloud stream may be blocked by YouTube)');
     }
   };
 
@@ -999,7 +1057,7 @@ export default function App() {
   };
 
   const handleDeleteOffline = async (track) => {
-    await api.deleteOffline(track.video_id);
+    await deleteDeviceOfflineTrack(track.video_id);
     setOfflineTracks((prev) => prev.filter((t) => t.video_id !== track.video_id));
     notify(`Removed offline file: ${track.title}`);
   };
@@ -1010,13 +1068,56 @@ export default function App() {
       notify('All tracks in this playlist are already saved offline!');
       return;
     }
-    notify(`Saving ${toDownload.length} tracks offline…`);
+    notify(`Saving ${toDownload.length} tracks offline to this device…`);
     for (const track of toDownload) {
-      try {
-        const job = await api.startDownload(track, 'offline');
-        setDownloadJobs((prev) => [job, ...prev]);
-      } catch {}
+      await handleDownloadOffline(track);
     }
+  };
+
+  const handleUploadPlaylistCover = async (playlist, file) => {
+    if (!file || !playlist) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = async () => {
+        const canvas = document.createElement('canvas');
+        const size = 400;
+        canvas.width = size;
+        canvas.height = size;
+        const ctx = canvas.getContext('2d');
+        const minSide = Math.min(img.width, img.height);
+        const sx = (img.width - minSide) / 2;
+        const sy = (img.height - minSide) / 2;
+        ctx.drawImage(img, sx, sy, minSide, minSide, 0, 0, size, size);
+        const dataUrl = canvas.toDataURL('image/jpeg', 0.85);
+        try {
+          const updated = await api.updatePlaylist(playlist.id, { cover_url: dataUrl });
+          setPlaylists((prev) => prev.map((p) => (p.id === playlist.id ? updated : p)));
+          notify('Updated playlist cover!');
+        } catch {
+          notify('Could not update playlist cover');
+        }
+      };
+      img.src = reader.result;
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleToggleVideo = () => {
+    setShowVideo((prev) => {
+      const next = !prev;
+      if (next) {
+        // Pause background audio so video player audio doesn't overlap
+        if (audioRef.current && !audioRef.current.paused) {
+          audioRef.current.pause();
+          setIsPlaying(false);
+        }
+        try {
+          ytPlayerRef.current?.pauseVideo?.();
+        } catch {}
+      }
+      return next;
+    });
   };
 
   const handleExportPlaylistZip = async (playlist) => {
@@ -1297,6 +1398,7 @@ export default function App() {
               <nav className="mt-3 space-y-1">
                 {[
                   { id: 'search', label: 'Search & Discover', icon: Search },
+                  { id: 'charts', label: 'Charts', icon: Flame },
                   { id: 'playlists', label: 'Playlists', icon: ListMusic, count: playlists.length },
                   { id: 'recap', label: 'Recap', icon: Sparkles },
                   {
@@ -1436,6 +1538,28 @@ export default function App() {
 
           {/* Main Content Area */}
           <main className="flex-1 min-w-0 min-h-0 overflow-y-auto pr-1 space-y-4">
+            {/* Mobile Search / Charts Quick Toggle */}
+            {isMobileUI && (view === 'search' || view === 'charts') && (
+              <div className="flex gap-1.5 p-1 rounded-full liquid-glass">
+                <button
+                  onClick={() => setView('search')}
+                  className={`flex-1 py-1.5 rounded-full text-xs font-medium transition ${
+                    view === 'search' ? 'liquid-pill-active text-white' : 'text-white/65'
+                  }`}
+                >
+                  Search
+                </button>
+                <button
+                  onClick={() => setView('charts')}
+                  className={`flex-1 py-1.5 rounded-full text-xs font-medium transition ${
+                    view === 'charts' ? 'liquid-pill-active text-white' : 'text-white/65'
+                  }`}
+                >
+                  🔥 Charts
+                </button>
+              </div>
+            )}
+
             {/* Mobile Library Sub-Tabs (Offline / Favorites / History) */}
             {isMobileUI && (view === 'offline' || view === 'favorites' || view === 'history') && (
               <div className="flex gap-1.5 p-1 rounded-full liquid-glass">
@@ -1481,6 +1605,29 @@ export default function App() {
                 onExportFile={handleExportFile}
                 onExportFx={handleExportWithFx}
                 isMobileUI={isMobileUI}
+              />
+            )}
+
+            {/* VIEW: Charts */}
+            {view === 'charts' && (
+              <ChartsView
+                currentTrack={currentTrack}
+                isPlaying={isPlaying}
+                favoriteIds={favoriteIds}
+                offlineIds={offlineIds}
+                downloadsByVideo={downloadsByVideo}
+                playlists={playlists}
+                isMobileUI={isMobileUI}
+                onPlayTrack={handlePlayTrack}
+                onPlayAll={(tracks) => handlePlayList(tracks, 0)}
+                onToggleFavorite={handleToggleFavorite}
+                onPlayNext={handlePlayNext}
+                onAddToQueue={handleAddToQueue}
+                onStartRadio={handleStartRadio}
+                onAddToPlaylist={handleAddToPlaylist}
+                onDownloadOffline={handleDownloadOffline}
+                onExportFile={handleExportFile}
+                onExportFx={handleExportWithFx}
               />
             )}
 
@@ -1560,7 +1707,23 @@ export default function App() {
                       <div className="liquid-glass rounded-3xl p-5 space-y-4">
                         <div className="flex flex-wrap items-center justify-between gap-4">
                           <div className="flex items-center gap-4 min-w-0">
-                            <div className="w-16 h-16 rounded-2xl overflow-hidden bg-white/10 border border-white/20 shrink-0">
+                            <input
+                              ref={coverInputRef}
+                              type="file"
+                              accept="image/*"
+                              className="hidden"
+                              onChange={(e) => {
+                                const file = e.target.files?.[0];
+                                if (file) handleUploadPlaylistCover(activePlaylist, file);
+                                e.target.value = '';
+                              }}
+                            />
+                            <button
+                              type="button"
+                              onClick={() => coverInputRef.current?.click()}
+                              className="group/cov relative w-16 h-16 rounded-2xl overflow-hidden bg-white/10 border border-white/20 shrink-0 cursor-pointer"
+                              title="Click to upload custom playlist cover"
+                            >
                               {activePlaylist.cover_url ? (
                                 <img
                                   src={activePlaylist.cover_url}
@@ -1572,7 +1735,10 @@ export default function App() {
                                   <ListMusic className="w-6 h-6" />
                                 </div>
                               )}
-                            </div>
+                              <div className="absolute inset-0 bg-black/55 opacity-0 group-hover/cov:opacity-100 flex items-center justify-center transition">
+                                <Camera className="w-5 h-5 text-white" />
+                              </div>
+                            </button>
                             <div className="min-w-0">
                               <h3 className="text-lg font-bold font-display text-white truncate">
                                 {activePlaylist.name}
@@ -1893,6 +2059,38 @@ export default function App() {
         isMobileUI={isMobileUI}
       />
 
+      {/* Floating Music Video Player (Song / Video Toggle) */}
+      {showVideo && currentTrack && (
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xl flex items-center justify-center p-4">
+          <div className="w-full max-w-3xl liquid-glass-strong rounded-3xl overflow-hidden shadow-2xl">
+            <div className="px-4 py-3 border-b border-white/12 flex items-center justify-between">
+              <div className="flex items-center gap-2 min-w-0">
+                <Video className="w-4 h-4 text-pink-300 shrink-0" />
+                <p className="text-xs font-semibold text-white truncate">
+                  {currentTrack.title} — {currentTrack.artist}
+                </p>
+              </div>
+              <button
+                onClick={handleToggleVideo}
+                className="px-3 py-1 rounded-full text-xs font-medium text-white liquid-pill"
+              >
+                Switch to Audio
+              </button>
+            </div>
+            <div className="aspect-video w-full bg-black">
+              <iframe
+                key={currentTrack.video_id}
+                src={`https://www.youtube.com/embed/${currentTrack.video_id}?autoplay=1&start=${Math.floor(currentTime)}&rel=0`}
+                title={currentTrack.title}
+                className="w-full h-full border-0"
+                allow="autoplay; encrypted-media; picture-in-picture; fullscreen"
+                allowFullScreen
+              />
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Account Modal */}
       <AccountModal
         open={showAccountModal}
@@ -1934,6 +2132,7 @@ export default function App() {
           isFavorite={currentTrack ? favoriteIds.has(currentTrack.video_id) : false}
           queueCount={queue.length}
           showQueue={showQueue}
+          showVideo={showVideo}
           onToggleQueue={() => {
             setShowQueue((v) => !v);
             if (!showQueue) setShowLyrics(false);
@@ -1942,6 +2141,7 @@ export default function App() {
             setShowLyrics((v) => !v);
             if (!showLyrics) setShowQueue(false);
           }}
+          onToggleVideo={handleToggleVideo}
           onTogglePlay={handleTogglePlay}
           onPrev={handlePrev}
           onNext={handleNext}
@@ -1983,6 +2183,7 @@ export default function App() {
         zenMode={zenMode}
         showQueue={showQueue}
         showLyrics={showLyrics}
+        showVideo={showVideo}
         queueCount={queue.length}
         isFavorite={currentTrack ? favoriteIds.has(currentTrack.video_id) : false}
         isOffline={currentTrack ? offlineIds.has(currentTrack.video_id) : false}
@@ -2026,6 +2227,7 @@ export default function App() {
           setShowLyrics((v) => !v);
           if (!showLyrics) setShowQueue(false);
         }}
+        onToggleVideo={handleToggleVideo}
         onToggleFavorite={handleToggleFavorite}
         onDownloadOffline={handleDownloadOffline}
         onExportFile={handleExportFile}

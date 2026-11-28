@@ -214,6 +214,84 @@ def get_mood_categories() -> Dict[str, List[Dict[str, str]]]:
         return {}
 
 
+_charts_cache: Dict[str, Dict[str, Any]] = {}
+
+
+def get_charts(country: str = "ZZ") -> Dict[str, Any]:
+    """Fetch YouTube Music Charts (Top Songs, Top Videos, Trending) for a country code ('ZZ' = Global)."""
+    now = time.time()
+    cached = _charts_cache.get(country)
+    if cached and cached.get("_expires", 0) > now:
+        return {k: v for k, v in cached.items() if k != "_expires"}
+
+    try:
+        data = ytmusic.get_charts(country=country)
+
+        def norm_list(items):
+            out = []
+            seen = set()
+            for it in items or []:
+                t = _normalize_track(it)
+                if t and t["video_id"] not in seen:
+                    seen.add(t["video_id"])
+                    out.append(t)
+            return out
+
+        def load_chart_playlist(pl_id: str, limit: int = 25):
+            if not pl_id:
+                return []
+            try:
+                pl = ytmusic.get_playlist(pl_id, limit=limit)
+                return norm_list(pl.get("tracks") or [])
+            except Exception:
+                return []
+
+        songs: List[Dict[str, Any]] = []
+        videos: List[Dict[str, Any]] = []
+        trending: List[Dict[str, Any]] = []
+
+        # Handle newer ytmusicapi format where 'videos' is a list of chart playlist objects
+        vid_section = data.get("videos")
+        if isinstance(vid_section, list):
+            for entry in vid_section:
+                title_l = (entry.get("title") or "").lower()
+                pl_id = entry.get("playlistId")
+                if not pl_id:
+                    continue
+                if "song" in title_l and not songs:
+                    songs = load_chart_playlist(pl_id, 25)
+                elif "video" in title_l and not videos:
+                    videos = load_chart_playlist(pl_id, 25)
+                elif ("trending" in title_l or "live" in title_l) and not trending:
+                    trending = load_chart_playlist(pl_id, 25)
+            # Fill any empty bucket from remaining playlists
+            for entry in vid_section:
+                pl_id = entry.get("playlistId")
+                if not pl_id:
+                    continue
+                if not songs:
+                    songs = load_chart_playlist(pl_id, 25)
+                elif not videos:
+                    videos = load_chart_playlist(pl_id, 25)
+                elif not trending:
+                    trending = load_chart_playlist(pl_id, 25)
+        else:
+            songs = norm_list((data.get("songs") or {}).get("items"))
+            videos = norm_list((data.get("videos") or {}).get("items"))
+            trending = norm_list((data.get("trending") or {}).get("items"))
+
+        result = {
+            "country": country,
+            "songs": songs[:25],
+            "videos": videos[:25] or songs[:25],
+            "trending": trending[:25] or videos[:25] or songs[:25],
+        }
+        _charts_cache[country] = {**result, "_expires": now + 900}
+        return result
+    except Exception as exc:
+        return {"country": country, "songs": [], "videos": [], "trending": [], "error": str(exc)}
+
+
 def get_mood_tracks(params: str) -> List[Dict[str, Any]]:
     try:
         playlists = ytmusic.get_mood_playlists(params)

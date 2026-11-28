@@ -22,6 +22,7 @@ import {
   CheckCircle2,
   Loader2,
   RotateCcw,
+  Video,
 } from 'lucide-react';
 import { FX_PRESETS } from '../utils/audioFx';
 
@@ -60,6 +61,7 @@ export function PlayerDock({
   zenMode,
   showQueue,
   showLyrics,
+  showVideo,
   queueCount,
   isFavorite,
   isOffline,
@@ -79,6 +81,7 @@ export function PlayerDock({
   onToggleZen,
   onToggleQueue,
   onToggleLyrics,
+  onToggleVideo,
   onToggleFavorite,
   onDownloadOffline,
   onExportFile,
@@ -530,7 +533,18 @@ export function PlayerDock({
           </div>
 
           {/* Right: Utilities */}
-          <div className="flex items-center justify-end gap-1.5 w-full md:w-[270px] shrink-0">
+          <div className="flex items-center justify-end gap-1.5 w-full md:w-[290px] shrink-0">
+            <button
+              onClick={onToggleVideo}
+              disabled={!track}
+              className={`p-2 rounded-full transition disabled:opacity-40 ${
+                showVideo ? 'liquid-pill-active text-white' : 'text-white/65 hover:text-white hover:bg-white/10'
+              }`}
+              title="Toggle Music Video"
+            >
+              <Video className="w-4 h-4" />
+            </button>
+
             <button
               onClick={onToggleLyrics}
               className={`p-2 rounded-full transition ${

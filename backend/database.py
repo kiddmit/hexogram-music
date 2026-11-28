@@ -313,14 +313,14 @@ def authenticate_user(username: str, password: str) -> Optional[Dict[str, Any]]:
         }
 
 
-def migrate_guest_data_to_user(user_id: str):
-    """Optionally copies existing guest playlists/favorites/logs into a newly created user."""
+def migrate_guest_data_to_user(user_id: str, guest_id: str = "guest"):
+    """Copies only this browser's guest playlists/favorites/logs into a newly created user."""
     with get_db() as db:
-        db.execute("UPDATE playlists SET user_id = ? WHERE user_id = 'guest'", (user_id,))
-        db.execute("UPDATE favorites SET user_id = ? WHERE user_id = 'guest'", (user_id,))
-        db.execute("UPDATE history SET user_id = ? WHERE user_id = 'guest'", (user_id,))
-        db.execute("UPDATE listening_log SET user_id = ? WHERE user_id = 'guest'", (user_id,))
-        db.execute("UPDATE saved_filters SET user_id = ? WHERE user_id = 'guest'", (user_id,))
+        db.execute("UPDATE playlists SET user_id = ? WHERE user_id = ?", (user_id, guest_id))
+        db.execute("UPDATE favorites SET user_id = ? WHERE user_id = ?", (user_id, guest_id))
+        db.execute("UPDATE history SET user_id = ? WHERE user_id = ?", (user_id, guest_id))
+        db.execute("UPDATE listening_log SET user_id = ? WHERE user_id = ?", (user_id, guest_id))
+        db.execute("UPDATE saved_filters SET user_id = ? WHERE user_id = ?", (user_id, guest_id))
 
 
 # ---------- Playlists ----------
@@ -403,16 +403,23 @@ def get_playlist(playlist_id: str, user_id: str = "guest") -> Optional[Dict[str,
         return pl
 
 
-def update_playlist(playlist_id: str, name: Optional[str] = None, description: Optional[str] = None, user_id: str = "guest") -> Optional[Dict[str, Any]]:
+def update_playlist(
+    playlist_id: str,
+    name: Optional[str] = None,
+    description: Optional[str] = None,
+    cover_url: Optional[str] = None,
+    user_id: str = "guest",
+) -> Optional[Dict[str, Any]]:
     with get_db() as db:
         existing = db.fetchone("SELECT * FROM playlists WHERE id = ? AND user_id = ?", (playlist_id, user_id))
         if not existing:
             return None
         new_name = name.strip() if name is not None else existing["name"]
         new_desc = description.strip() if description is not None else existing["description"]
+        new_cover = cover_url if cover_url is not None else existing["cover_url"]
         db.execute(
-            "UPDATE playlists SET name = ?, description = ? WHERE id = ? AND user_id = ?",
-            (new_name, new_desc, playlist_id, user_id),
+            "UPDATE playlists SET name = ?, description = ?, cover_url = ? WHERE id = ? AND user_id = ?",
+            (new_name, new_desc, new_cover, playlist_id, user_id),
         )
     return get_playlist(playlist_id, user_id=user_id)
 
