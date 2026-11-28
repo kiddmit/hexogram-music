@@ -1735,19 +1735,37 @@ export default function App() {
             {/* VIEW: Favorites */}
             {view === 'favorites' && (
               <div className="space-y-4">
-                <div className="liquid-glass rounded-3xl p-5 flex items-center justify-between">
+                <div className="liquid-glass rounded-3xl p-5 flex flex-wrap items-center justify-between gap-3">
                   <div>
                     <h2 className="text-lg font-bold font-display text-white">Favorites</h2>
                     <p className="text-xs text-white/55">{favorites.length} liked tracks</p>
                   </div>
                   {favorites.length > 0 && (
-                    <button
-                      onClick={() => handlePlayList(favorites, 0)}
-                      className="px-4 py-2 rounded-full text-xs font-semibold text-white liquid-pill liquid-pill-active flex items-center gap-1.5"
-                    >
-                      <Play className="w-3.5 h-3.5 fill-white" />
-                      Play All
-                    </button>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        onClick={() => handlePlayList(favorites, 0)}
+                        className="px-4 py-2 rounded-full text-xs font-semibold text-white liquid-pill liquid-pill-active flex items-center gap-1.5"
+                      >
+                        <Play className="w-3.5 h-3.5 fill-white" />
+                        Play All
+                      </button>
+                      <button
+                        onClick={() => handleSavePlaylistOffline({ name: 'Favorites', tracks: favorites })}
+                        className="px-3.5 py-2 rounded-full text-xs font-medium text-white liquid-pill flex items-center gap-1.5"
+                        title="Download all liked songs to the app for offline playback"
+                      >
+                        <HardDriveDownload className="w-3.5 h-3.5 text-emerald-300" />
+                        Save All Offline
+                      </button>
+                      <button
+                        onClick={() => handleExportPlaylistZip({ name: 'Favorites', tracks: favorites })}
+                        className="px-3.5 py-2 rounded-full text-xs font-medium text-white liquid-pill flex items-center gap-1.5"
+                        title="Export all liked songs as a ZIP of MP4 files"
+                      >
+                        <Download className="w-3.5 h-3.5 text-sky-300" />
+                        Export ZIP
+                      </button>
+                    </div>
                   )}
                 </div>
                 {favorites.length === 0 ? (
