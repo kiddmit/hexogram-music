@@ -7,6 +7,7 @@ import tempfile
 import threading
 import time
 import uuid
+import zipfile
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 from urllib.parse import parse_qs, urlparse
@@ -526,6 +527,115 @@ def start_download_job(track: Dict[str, Any], mode: str = "offline") -> Dict[str
             job["filename"] = Path(final_path).name
             job["total_bytes"] = file_size
             job["downloaded_bytes"] = file_size
+            job["percent"] = 100.0
+            job["status"] = "done"
+        except Exception as exc:
+            job["status"] = "error"
+            job["error"] = str(exc)
+
+    threading.Thread(target=_run, daemon=True).start()
+    return job
+
+
+def start_playlist_export_job(playlist_name: str, tracks: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """Downloads every track in a playlist as .mp4 and bundles them into a single .zip file."""
+    job_id = str(uuid.uuid4())
+    total = max(1, len(tracks))
+    safe_pl = _safe_filename(playlist_name or "Hexogram Playlist")
+    job = {
+        "id": job_id,
+        "video_id": f"playlist-{job_id[:8]}",
+        "mode": "export",
+        "title": f"{playlist_name} (0/{total} tracks)",
+        "artist": "Playlist ZIP (.mp4)",
+        "status": "starting",
+        "percent": 0.0,
+        "downloaded_bytes": 0,
+        "total_bytes": 0,
+        "speed": 0,
+        "eta": 0,
+        "file_path": "",
+        "filename": f"{safe_pl}.zip",
+        "error": "",
+        "created_at": time.time(),
+    }
+    download_jobs[job_id] = job
+
+    def _run():
+        try:
+            work_dir = db.EXPORTS_DIR / job_id
+            work_dir.mkdir(parents=True, exist_ok=True)
+            fmt = (
+                "bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best"
+                if HAS_FFMPEG
+                else "best[ext=mp4]/bestaudio[ext=m4a]/best"
+            )
+            exported_files: List[Path] = []
+
+            for idx, track in enumerate(tracks):
+                vid = track["video_id"]
+                job["status"] = "downloading"
+                job["title"] = f"{playlist_name} ({idx + 1}/{total}: {track.get('title', 'Track')})"
+                base_name = _safe_filename(
+                    f"{idx + 1:02d} - {track.get('artist', 'Artist')} - {track.get('title', 'Track')}"
+                )
+                out_tmpl = str(work_dir / f"{base_name}.%(ext)s")
+
+                def make_hook(track_idx: int):
+                    def hook(d: Dict[str, Any]):
+                        if d.get("status") == "downloading":
+                            dl = d.get("downloaded_bytes") or 0
+                            tot = d.get("total_bytes") or d.get("total_bytes_estimate") or 0
+                            frac = (dl / tot) if tot > 0 else 0.0
+                            overall = ((track_idx + frac) / total) * 95.0
+                            job["percent"] = round(min(overall, 95.0), 1)
+                    return hook
+
+                ydl_opts: Dict[str, Any] = {
+                    **_base_ydl_opts(),
+                    "format": fmt,
+                    "outtmpl": out_tmpl,
+                    "overwrites": True,
+                    "progress_hooks": [make_hook(idx)],
+                }
+                if HAS_FFMPEG:
+                    ydl_opts["merge_output_format"] = "mp4"
+                    ydl_opts["ffmpeg_location"] = FFMPEG_PATH
+
+                try:
+                    with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+                        info = ydl.extract_info(f"https://www.youtube.com/watch?v={vid}", download=True)
+                        final_path = Path(ydl.prepare_filename(info))
+                    mp4_path = final_path.with_suffix(".mp4")
+                    if mp4_path.exists():
+                        final_path = mp4_path
+                    elif final_path.exists() and final_path.suffix.lower() == ".m4a":
+                        os.replace(final_path, mp4_path)
+                        final_path = mp4_path
+                    if final_path.exists():
+                        exported_files.append(final_path)
+                except Exception:
+                    continue
+
+                job["percent"] = round(((idx + 1) / total) * 95.0, 1)
+
+            if not exported_files:
+                raise RuntimeError("Could not download any tracks from this playlist.")
+
+            job["status"] = "processing"
+            job["title"] = f"Zipping {len(exported_files)} tracks…"
+            job["percent"] = 97.0
+
+            zip_path = work_dir / f"{safe_pl}.zip"
+            with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_STORED) as zf:
+                for fpath in exported_files:
+                    zf.write(fpath, arcname=fpath.name)
+
+            job["file_path"] = str(zip_path)
+            job["filename"] = zip_path.name
+            job["title"] = f"{playlist_name} ({len(exported_files)} MP4s)"
+            job["total_bytes"] = zip_path.stat().st_size
+            job["downloaded_bytes"] = job["total_bytes"]
             job["percent"] = 100.0
             job["status"] = "done"
         except Exception as exc:

@@ -79,7 +79,7 @@ export function MobilePlayer({
     <>
       {/* Full-Screen iOS Liquid Glass Now Playing Sheet */}
       {expanded && track && (
-        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-2xl flex flex-col overflow-y-auto px-5 pt-5 pb-8">
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-2xl flex flex-col overflow-y-auto px-5 pt-safe pb-safe">
           {/* Top Handle Bar */}
           <div className="flex items-center justify-between mb-4">
             <button
@@ -352,7 +352,7 @@ export function MobilePlayer({
       )}
 
       {/* Floating Compact Mini-Player + Bottom Tab Bar */}
-      <div className="fixed bottom-0 inset-x-0 z-40 px-3 pb-3 pt-1 space-y-2 pointer-events-none">
+      <div className="fixed bottom-0 inset-x-0 z-40 px-3 pb-safe pt-1 space-y-2 pointer-events-none">
         {track && (
           <div
             onClick={() => setExpanded(true)}

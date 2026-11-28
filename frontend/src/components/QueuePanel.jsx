@@ -38,9 +38,10 @@ export function QueuePanel({
 
   return (
     <aside
+      style={isMobileUI ? { top: 'calc(env(safe-area-inset-top, 0px) + 4.75rem)' } : undefined}
       className={
         isMobileUI
-          ? 'fixed top-16 inset-x-3 bottom-36 z-30 liquid-glass-strong rounded-3xl flex flex-col overflow-hidden'
+          ? 'fixed inset-x-3 bottom-36 z-30 liquid-glass-strong rounded-3xl flex flex-col overflow-hidden'
           : 'fixed top-4 right-4 bottom-28 w-[340px] max-w-[calc(100vw-2rem)] z-30 liquid-glass-strong rounded-3xl flex flex-col overflow-hidden'
       }
     >

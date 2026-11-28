@@ -70,6 +70,11 @@ class DownloadRequestModel(BaseModel):
     mode: str = "offline"  # 'offline' or 'export'
 
 
+class PlaylistZipRequestModel(BaseModel):
+    name: str
+    tracks: List[TrackModel]
+
+
 class RegisterModel(BaseModel):
     username: str
     password: str
@@ -331,6 +336,13 @@ def create_download(req: DownloadRequestModel):
         raise HTTPException(status_code=400, detail="mode must be 'offline' or 'export'")
     job = yt.start_download_job(req.track.model_dump(), mode=req.mode)
     return job
+
+
+@app.post("/api/downloads/playlist-zip")
+def create_playlist_zip_download(req: PlaylistZipRequestModel):
+    if not req.tracks:
+        raise HTTPException(status_code=400, detail="Playlist has no tracks")
+    return yt.start_playlist_export_job(req.name, [t.model_dump() for t in req.tracks])
 
 
 @app.get("/api/downloads")

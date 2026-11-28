@@ -68,6 +68,8 @@ export const api = {
   // Downloads
   startDownload: (track, mode = 'offline') =>
     request('/downloads', { method: 'POST', body: JSON.stringify({ track, mode }) }),
+  startPlaylistZipDownload: (name, tracks) =>
+    request('/downloads/playlist-zip', { method: 'POST', body: JSON.stringify({ name, tracks }) }),
   getDownloads: () => request('/downloads'),
   getDownloadStatus: (jobId) => request(`/downloads/${encodeURIComponent(jobId)}`),
   exportFileUrl: (jobId) => `${API_BASE}/downloads/${encodeURIComponent(jobId)}/file`,

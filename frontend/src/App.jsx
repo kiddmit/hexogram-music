@@ -16,6 +16,7 @@ import {
   Smartphone,
   Monitor,
   User,
+  Download,
 } from 'lucide-react';
 import { api } from './api';
 import { HexogramLogo } from './components/HexogramLogo';
@@ -1003,6 +1004,33 @@ export default function App() {
     notify(`Removed offline file: ${track.title}`);
   };
 
+  const handleSavePlaylistOffline = async (playlist) => {
+    const toDownload = (playlist.tracks || []).filter((t) => !offlineIds.has(t.video_id));
+    if (toDownload.length === 0) {
+      notify('All tracks in this playlist are already saved offline!');
+      return;
+    }
+    notify(`Saving ${toDownload.length} tracks offline…`);
+    for (const track of toDownload) {
+      try {
+        const job = await api.startDownload(track, 'offline');
+        setDownloadJobs((prev) => [job, ...prev]);
+      } catch {}
+    }
+  };
+
+  const handleExportPlaylistZip = async (playlist) => {
+    if (!playlist.tracks?.length) return;
+    try {
+      const job = await api.startPlaylistZipDownload(playlist.name, playlist.tracks);
+      setDownloadJobs((prev) => [job, ...prev]);
+      setShowQueue(true);
+      notify(`Exporting "${playlist.name}" (${playlist.tracks.length} tracks) as ZIP…`);
+    } catch {
+      notify('Failed to start playlist ZIP export');
+    }
+  };
+
   // Favorites, Playlists & Filters
   const handleToggleFavorite = async (track) => {
     if (favoriteIds.has(track.video_id)) {
@@ -1098,7 +1126,7 @@ export default function App() {
   const totalOfflineBytes = offlineTracks.reduce((acc, t) => acc + (t.file_size || 0), 0);
 
   return (
-    <div className="relative h-screen w-screen overflow-hidden select-none">
+    <div className="relative h-[100dvh] w-screen overflow-hidden select-none">
       {/* Hidden YouTube Official IFrame Fallback Host (used automatically when cloud direct stream is blocked) */}
       <div className="fixed -left-[9999px] -top-[9999px] w-1 h-1 opacity-0 pointer-events-none">
         <div ref={ytHostRef} />
@@ -1217,8 +1245,8 @@ export default function App() {
       {/* Main Workspace (Hidden in Zen Mode) */}
       {!zenMode && (
         <div
-          className={`relative z-10 h-full flex gap-4 p-3 sm:p-4 max-w-[1600px] mx-auto ${
-            isMobileUI ? 'pb-40 flex-col' : 'pb-28'
+          className={`relative z-10 h-full flex gap-3 sm:gap-4 px-3 sm:p-4 max-w-[1600px] mx-auto ${
+            isMobileUI ? 'pt-safe pb-36 flex-col' : 'py-3 sm:py-4 pb-28'
           }`}
         >
           {/* Left Floating Liquid Glass Sidebar (Desktop UI Mode) */}
@@ -1407,7 +1435,7 @@ export default function App() {
           )}
 
           {/* Main Content Area */}
-          <main className="flex-1 min-w-0 overflow-y-auto pr-1 space-y-4">
+          <main className="flex-1 min-w-0 min-h-0 overflow-y-auto pr-1 space-y-4">
             {/* Mobile Library Sub-Tabs (Offline / Favorites / History) */}
             {isMobileUI && (view === 'offline' || view === 'favorites' || view === 'history') && (
               <div className="flex gap-1.5 p-1 rounded-full liquid-glass">
@@ -1555,7 +1583,7 @@ export default function App() {
                             </div>
                           </div>
 
-                          <div className="flex items-center gap-2">
+                          <div className="flex flex-wrap items-center gap-2">
                             <button
                               onClick={() => handlePlayList(activePlaylist.tracks, 0)}
                               disabled={activePlaylist.tracks.length === 0}
@@ -1563,6 +1591,24 @@ export default function App() {
                             >
                               <Play className="w-3.5 h-3.5 fill-white" />
                               Play Playlist
+                            </button>
+                            <button
+                              onClick={() => handleSavePlaylistOffline(activePlaylist)}
+                              disabled={activePlaylist.tracks.length === 0}
+                              className="px-3.5 py-2 rounded-full text-xs font-medium text-white liquid-pill flex items-center gap-1.5 disabled:opacity-40"
+                              title="Save all tracks in this playlist to Offline Library"
+                            >
+                              <HardDriveDownload className="w-3.5 h-3.5 text-emerald-300" />
+                              Save All Offline
+                            </button>
+                            <button
+                              onClick={() => handleExportPlaylistZip(activePlaylist)}
+                              disabled={activePlaylist.tracks.length === 0}
+                              className="px-3.5 py-2 rounded-full text-xs font-medium text-white liquid-pill flex items-center gap-1.5 disabled:opacity-40"
+                              title="Export whole playlist as a ZIP of MP4 files"
+                            >
+                              <Download className="w-3.5 h-3.5 text-sky-300" />
+                              Export ZIP
                             </button>
                             <button
                               onClick={() => handleDeletePlaylist(activePlaylist.id)}
